@@ -1,0 +1,468 @@
+import { useState } from 'react'
+import { ArrowLeft, ChevronRight, Check, Minus } from 'lucide-react'
+import { Backup, Strings } from './Preferences'
+import { Board, PitchPair, Staff } from './Instruments'
+import { Bar, Metrics, Start } from './Shared'
+import {
+  board,
+  id,
+  instruments,
+  labels,
+  location,
+  modes,
+  nameOf,
+  pitch,
+  positionPrompt,
+  skills,
+  tunings,
+  type Instrument,
+  type Mode,
+  type Position,
+  type Card,
+} from './music.ts'
+import {
+  curriculum,
+  badgeNames,
+  dayNumber,
+  level,
+  rank,
+  ranks,
+  rate,
+  reviews,
+  reviewQueue,
+  type Data,
+  streak,
+  type Profile,
+  type Settings,
+} from './learning.ts'
+
+type Props = { p: Profile; s: Settings }
+export function Home({ p, s, start }: { start: () => void } & Props) {
+  const today = p.days[dayNumber()],
+    count = today?.total ?? 0
+  const achieved = count >= s.goal
+  const mastered = board(s.instrument, p.strings, p.tuning).filter(
+    (pos) => rank(p.cards[id({ skill: 'fret', pos })]) >= 3,
+  ).length
+  return (
+    <>
+      <section className={achieved ? 'daily complete' : 'daily'}>
+        <div className="row">
+          <h1>今日の練習</h1>
+          <span className="muted">{streak(p)}日連続</span>
+        </div>
+        <div className="row progress">
+          <span>
+            {count} <small>/ {s.goal}問</small>
+          </span>
+          <span className="accent">{achieved ? '目標達成' : 'あと' + (s.goal - count) + '問'}</span>
+        </div>
+        <Bar value={count / s.goal} />
+        <Start text={achieved ? 'さらに10問練習する' : '練習を始める'} go={start} />
+        {reviews(s.instrument, p).length > 0 && (
+          <p className="caption">復習の時期が来た問題を優先します。</p>
+        )}
+      </section>
+      <Metrics
+        items={[
+          ['今日の正解率', rate(today?.hits ?? 0, count), '', 'accent'],
+          ['習得済み', mastered, '箇所'],
+          ['最高連続正解', p.best, '問'],
+        ]}
+      />
+      <section className="panel level">
+        <div className="row">
+          <h2>レベル {level(p.xp)}</h2>
+          <span>{p.xp} XP</span>
+        </div>
+        <Bar value={(p.xp % 200) / 200} />
+        <p className="muted">次のレベルまであと{200 - (p.xp % 200)} XP</p>
+      </section>
+    </>
+  )
+}
+const menu = [
+  ['auto', '進み具合に合わせて各分野から出題'],
+  ['fret', '指板で示した位置の音名を答える'],
+  ['read', '五線譜の音符を見て音名を答える'],
+  ['link', '音符と指板の位置を交互に答える'],
+  ['explore', '各弦の音名とオクターブの関係を調べる'],
+] as const
+export function Practice({
+  p,
+  start,
+  settings,
+}: {
+  p: Profile
+  start: (mode: Mode | 'explore') => void
+  settings: () => void
+}) {
+  return (
+    <>
+      <div className="menu">
+        {menu.map(([mode, tag]) => (
+          <button
+            key={mode}
+            className={mode === 'auto' ? 'mode auto' : 'mode'}
+            onClick={() => start(mode)}
+          >
+            <span>
+              <b>{modes[mode]}</b>
+              <span className="tag">{tag}</span>
+            </span>
+            <ChevronRight size={20} />
+          </button>
+        ))}
+      </div>
+      <button className="row range" onClick={settings}>
+        <span>
+          出題範囲　0〜{curriculum(p).max}F {p.range ? '' : '（自動）'}
+          {!!p.activeStrings.length && <small>対象は{p.activeStrings.join('・')}弦</small>}
+        </span>
+        <span className="accent">変更</span>
+      </button>
+    </>
+  )
+}
+export function Explore({ p, s, start }: Props & { start: (pos: Position) => void }) {
+  const all = board(s.instrument, p.strings, p.tuning)
+  const [pos, setPos] = useState(
+    () => all.find((x) => x.midi === (s.instrument === 'guitar' ? 55 : 43)) ?? all[0],
+  )
+  const same = all.filter((x) => x.midi === pos.midi)
+  return (
+    <>
+      <div className="question">
+        <h1>
+          {nameOf(pos.midi)}（{nameOf(pos.midi, false, true)}）
+        </h1>
+        <p className="muted">
+          <PitchPair midi={pos.midi} />
+        </p>
+      </div>
+      <Staff inst={s.instrument} midi={pos.midi} />
+      <Board
+        inst={s.instrument}
+        profile={p}
+        lefty={s.lefty}
+        explore
+        target={pos}
+        reveal
+        pick={setPos}
+      />
+      <div className="panel">
+        <div className="row">
+          <b>同じ高さの音</b>
+          <span className="muted">{same.length}箇所</span>
+        </div>
+        {same.map((x) => (
+          <div className="row pitch" key={x.string}>
+            {location(x)}
+            <b className="accent">{pitch(x.midi)}</b>
+          </div>
+        ))}
+      </div>
+      <button className="cta" onClick={() => start(pos)}>
+        この音を練習する
+      </button>
+    </>
+  )
+}
+export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void }) {
+  const today = dayNumber()
+  const due = reviewQueue(s.instrument, p)
+  const all = board(s.instrument, p.strings, p.tuning)
+  const records = Object.entries(p.cards)
+  const [speed, setSpeed] = useState(false)
+  const week = Array.from({ length: 7 }, (_, i) => p.days[today + i - 6])
+  const longest = Math.max(1, ...week.map((d) => (d?.ms ? d.ms / d.total : 0)))
+  return (
+    <>
+      <Metrics
+        items={[
+          ['正解率', rate(p.hits, p.total), '', 'accent'],
+          ['平均回答', p.total ? (p.ms / p.total / 1000).toFixed(1) : '—', '秒'],
+          ['継続', streak(p, today), '日'],
+        ]}
+      />
+      <div className="panel">
+        <div className="chart-tabs">
+          <button aria-pressed={!speed} onClick={() => setSpeed(false)}>
+            正解率の推移
+          </button>
+          <button aria-pressed={speed} onClick={() => setSpeed(true)}>
+            回答時間
+          </button>
+          <small>7日間</small>
+        </div>
+        <div className="chart">
+          {week.map((data, i) => {
+            const day = today + i - 6
+            const mean = data?.ms === undefined ? undefined : data.ms / data.total
+            const fraction = speed
+              ? mean === undefined
+                ? null
+                : mean / longest
+              : data
+                ? data.hits / data.total
+                : null
+            return (
+              <div key={day}>
+                <b>
+                  {speed
+                    ? mean === undefined
+                      ? '—'
+                      : (mean / 1000).toFixed(1)
+                    : data
+                      ? rate(data.hits, data.total)
+                      : '—'}
+                </b>
+                <i style={{ height: fraction === null ? 0 : fraction * 58 + 2 }} />
+                <small>{'日月火水木金土'[new Date(day * 86400000).getUTCDay()]}</small>
+              </div>
+            )
+          })}
+        </div>
+        {speed && <small>1問あたりの平均回答時間（秒）</small>}
+        <div className="row muted">
+          <span>累計回答 {p.total}問</span>
+          <span>最高連続正解 {p.best}問</span>
+        </div>
+      </div>
+      <div className="panel">
+        <div className="row">
+          <b>指板の習熟マップ</b>
+          <span className="accent">
+            {all.filter((pos) => rank(p.cards[id({ skill: 'fret', pos })]) >= 3).length} /{' '}
+            {all.length}
+          </span>
+        </div>
+        <Board inst={s.instrument} profile={p} lefty={s.lefty} heat={p} />
+        <div className="legend">
+          {ranks.map((name, i) => (
+            <span key={name}>
+              <i className={'r' + i} />
+              {name}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="panel">
+        <b>分野別の習熟度</b>
+        {skills.map((skill) => {
+          const mem = records.filter(([key]) => key.startsWith(skill + '/')).map(([, v]) => v)
+          const mastered = mem.filter((m) => rank(m) >= 3).length
+          const hits = mem.reduce((sum, m) => sum + m.hits, 0),
+            total = mem.reduce((sum, m) => sum + m.attempts, 0)
+          return (
+            <div key={skill}>
+              <div className="row">
+                <span>{labels[skill]}</span>
+                <small>
+                  正解率 {rate(hits, total)} ・ 習得 {mastered}/{mem.length}
+                </small>
+              </div>
+              <Bar value={mastered / (mem.length || 1)} />
+            </div>
+          )
+        })}
+      </div>
+      <div className="panel review-panel">
+        <div className="row">
+          <b>今回の復習</b>
+          <span className="muted">{due.length}問</span>
+        </div>
+        {!!due.length && (
+          <details>
+            <summary>
+              対象の問題を見る
+              <ChevronRight size={15} />
+            </summary>
+            <div className="review-list">
+              {due.map((c) => (
+                <div key={id(c)} className="row muted">
+                  <span>{labels[c.skill]}</span>
+                  <b>{positionPrompt(c.skill) ? location(c.pos) : '実音 ' + pitch(c.pos.midi)}</b>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        {due.length ? (
+          <button className="secondary review-start" onClick={() => start(due)}>
+            苦手な問題を復習する
+          </button>
+        ) : (
+          <p className="muted">現在の範囲に復習する問題はありません。</p>
+        )}
+      </div>
+      <div className="panel">
+        <div className="row">
+          <b>実績</b>
+          <span className="muted">
+            {p.badges.length} / {badgeNames.length}
+          </span>
+        </div>
+        <div className="badges">
+          {badgeNames.map((name) => {
+            const earned = p.badges.includes(name)
+            return (
+              <span className={'badge' + (earned ? ' unlocked' : '')} key={name}>
+                {earned ? <Check size={16} /> : <Minus size={16} />}
+                {name}
+                <span className="sr-only">{earned ? '獲得済み' : '未獲得'}</span>
+              </span>
+            )
+          })}
+        </div>
+      </div>
+    </>
+  )
+}
+type ConfigProps = Props & {
+  data: Data
+  restore: (v: Data) => void
+  back: () => void
+  edit: (v: Partial<Settings>) => void
+  update: (v: Partial<Profile>) => void
+}
+export function Config({ p, s, back, edit, update, data, restore }: ConfigProps) {
+  const inst = s.instrument
+  return (
+    <>
+      <header>
+        <button onClick={back} className="circle" aria-label="戻る">
+          <ArrowLeft />
+        </button>
+        <h1>設定</h1>
+      </header>
+      <section>
+        <h2>楽器</h2>
+        <div className="settings">
+          <label>
+            楽器
+            <select
+              value={inst}
+              onChange={(e) => edit({ instrument: e.target.value as Instrument })}
+            >
+              <option value="guitar">{instruments.guitar}</option>
+              <option value="bass">{instruments.bass}</option>
+            </select>
+          </label>
+          <label>
+            弦数
+            <select
+              value={p.strings}
+              onChange={(e) => update({ strings: +e.target.value, activeStrings: [], tuning: [] })}
+            >
+              {Object.keys(tunings[inst]).map((n) => (
+                <option key={n} value={n}>
+                  {n}弦
+                </option>
+              ))}
+            </select>
+          </label>
+          {!!(p.tuning.length || p.activeStrings.length) && (
+            <p className="change-strings">弦数を変更すると標準チューニング・全弦に戻ります。</p>
+          )}
+          <label>
+            左利き用の指板
+            <input type="checkbox" checked={s.lefty} onChange={() => edit({ lefty: !s.lefty })} />
+          </label>
+          <Strings p={p} s={s} update={update} />
+        </div>
+      </section>
+      <section>
+        <h2>サウンド・演出</h2>
+        <div className="settings">
+          <label>
+            効果音
+            <input type="checkbox" checked={!s.mute} onChange={() => edit({ mute: !s.mute })} />
+          </label>
+          <label>
+            音量
+            <input
+              type="range"
+              value={s.volume}
+              disabled={s.mute}
+              onChange={(e) => edit({ volume: +e.target.value })}
+            />
+          </label>
+          <label>
+            バイブレーション
+            {'vibrate' in navigator ? (
+              <input
+                type="checkbox"
+                checked={s.vibration}
+                onChange={() => edit({ vibration: !s.vibration })}
+              />
+            ) : (
+              <small>端末非対応</small>
+            )}
+          </label>
+          <label>
+            画面演出を軽減
+            <input
+              type="checkbox"
+              checked={s.reduced}
+              onChange={() => edit({ reduced: !s.reduced })}
+            />
+          </label>
+        </div>
+      </section>
+      <section>
+        <h2>学習・表示</h2>
+        <div className="settings">
+          <label>
+            正解後の進み方
+            <select
+              value={s.advance}
+              onChange={(e) => edit({ advance: +e.target.value as Settings['advance'] })}
+            >
+              <option value={0}>手動</option>
+              <option value={1000}>自動（1秒）</option>
+              <option value={500}>高速（0.5秒）</option>
+            </select>
+          </label>
+          <label>
+            出題範囲
+            <select value={p.range} onChange={(e) => update({ range: +e.target.value })}>
+              <option value={0}>自動（0〜{curriculum({ ...p, range: 0 }).max}F）</option>
+              {[3, 5, 8, 12].map((f) => (
+                <option key={f} value={f}>
+                  0〜{f}F
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            音名表記
+            <select value={+s.jp} onChange={(e) => edit({ jp: !!+e.target.value })}>
+              <option value={0}>C / D / E</option>
+              <option value={1}>ド / レ / ミ</option>
+            </select>
+          </label>
+          <label>
+            テーマ
+            <select value={+s.light} onChange={(e) => edit({ light: !!+e.target.value })}>
+              <option value={0}>ダーク</option>
+              <option value={1}>ライト</option>
+            </select>
+          </label>
+          <label>
+            1日の目標
+            <select value={s.goal} onChange={(e) => edit({ goal: +e.target.value })}>
+              {[5, 10, 15, 20].map((n) => (
+                <option key={n} value={n}>
+                  {n}問
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+      <Backup data={data} restore={restore} />
+      <p className="caption">学習記録は楽器ごとに保存されます。</p>
+    </>
+  )
+}
