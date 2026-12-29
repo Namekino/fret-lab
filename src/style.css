@@ -480,6 +480,17 @@ main > .panel {
 .chart > div:last-child i {
   background: var(--accent);
 }
+.recall-row {
+  display: grid;
+  grid-template-columns: 1fr auto 48px;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 14px;
+}
+.recall-row b {
+  text-align: right;
+  font-size: 15px;
+}
 .panel .row + .bar {
   margin-top: 8px;
 }

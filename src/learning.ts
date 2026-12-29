@@ -17,12 +17,16 @@ import {
 /** Milliseconds before moving on after a correct answer. 0 is manual. */
 export type Advance = 0 | 500 | 1000
 export const advances: readonly Advance[] = [0, 500, 1000]
+/** Milliseconds to recall the answer before the choices appear. 0 shows them at once. */
+export type RecallDelay = 0 | 1000 | 2000
+export const recallDelays: readonly RecallDelay[] = [0, 1000, 2000]
 /** Whether sharps and flats are asked. 'auto' adds them as the learner progresses. */
 export type Accidentals = 'auto' | 'off' | 'on'
-export const accidentals: readonly Accidentals[] = ['auto', 'off', 'on']
+export const accidentals: readonly Accidentals[] = ['off', 'auto', 'on']
 export type Settings = {
   lefty: boolean
   advance: Advance
+  recallDelay: RecallDelay
   instrument: Instrument
   light: boolean
   jp: boolean
@@ -45,6 +49,17 @@ export type Memory = {
   stage: number
   delayed: number
   retry: boolean
+  /** Latest answers that count towards the interval, oldest first. True is unaided. */
+  recent: boolean[]
+}
+/** Unaided correct answers out of all answers. */
+export type Recall = { solo: number; total: number }
+export type RecallStats = {
+  all: Recall
+  /** Last answered on the previous calendar day, at least 12 hours ago. */
+  nextDay: Recall
+  /** Last answered at least 168 hours ago. */
+  afterWeek: Recall
 }
 /** ms is present only when it covers every answer of that day. */
 export type Day = { total: number; hits: number; ms?: number }
@@ -64,16 +79,25 @@ export type Profile = {
   days: Record<number, Day>
   cards: Record<string, Memory>
   badges: string[]
+  /** Counted from when this was added, so all.total can be less than total. */
+  recall: RecallStats
 }
 export type Data = { settings: Settings; guitar: Profile; bass: Profile }
 export const storageKey = 'fret-lab.v1'
+export function emptyRecall(): RecallStats {
+  return {
+    all: { solo: 0, total: 0 },
+    nextDay: { solo: 0, total: 0 },
+    afterWeek: { solo: 0, total: 0 },
+  }
+}
 function fresh(strings: number): Profile {
   return {
     strings,
     tuning: [],
     activeStrings: [],
     range: 0,
-    accidentals: 'auto',
+    accidentals: 'off',
     xp: 0,
     best: 0,
     total: 0,
@@ -82,6 +106,7 @@ function fresh(strings: number): Profile {
     days: {},
     cards: {},
     badges: [],
+    recall: emptyRecall(),
   }
 }
 export function defaults(): Data {
@@ -89,6 +114,7 @@ export function defaults(): Data {
     settings: {
       lefty: false,
       advance: 0,
+      recallDelay: 0,
       instrument: 'guitar',
       light: false,
       jp: false,
@@ -111,6 +137,39 @@ export function clearRecords(data: Data, inst: Instrument): Data {
     [inst]: { ...fresh(strings), tuning, activeStrings, range, accidentals },
   }
 }
+type Counts = Pick<Memory, 'attempts' | 'hits'>
+export function validRecent(value: unknown, { attempts, hits }: Counts): value is boolean[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= Math.min(recentLimit, attempts) &&
+    value.every((x) => typeof x === 'boolean') &&
+    value.filter(Boolean).length <= hits
+  )
+}
+export function validRecall(
+  value: unknown,
+  { total, hits }: Pick<Profile, 'total' | 'hits'>,
+): value is RecallStats {
+  const stats = value as RecallStats | null | undefined
+  const { all, nextDay, afterWeek } = stats ?? {}
+  if (!all || !nextDay || !afterWeek) return false
+  const groups = [all, nextDay, afterWeek]
+  const missed = ({ solo, total }: Recall) => total - solo
+  return (
+    groups.every(
+      (g) =>
+        Number.isSafeInteger(g.solo) &&
+        Number.isSafeInteger(g.total) &&
+        g.solo >= 0 &&
+        g.solo <= g.total,
+    ) &&
+    all.total <= total &&
+    all.solo <= hits &&
+    // An answer is in at most one of the two delayed groups.
+    nextDay.solo + afterWeek.solo <= all.solo &&
+    missed(nextDay) + missed(afterWeek) <= missed(all)
+  )
+}
 // Fill in fields added since the data was saved, keeping all learning records.
 function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   const base = defaults()[inst]
@@ -118,7 +177,14 @@ function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   if (!Object.hasOwn(tunings[inst], p.strings)) p.strings = base.strings
   if (!validTuning(p.tuning, p.strings)) p.tuning = []
   if (!validStrings(p.activeStrings, p.strings)) p.activeStrings = []
-  if (!accidentals.includes(p.accidentals)) p.accidentals = 'auto'
+  if (!accidentals.includes(p.accidentals)) p.accidentals = base.accidentals
+  if (!validRecall(p.recall, p)) p.recall = base.recall
+  p.cards = Object.fromEntries(
+    Object.entries(p.cards).map(([key, m]) => [
+      key,
+      m && !validRecent(m.recent, m) ? { ...m, recent: [] } : m,
+    ]),
+  )
   return p
 }
 export function load(): Data {
@@ -128,6 +194,7 @@ export function load(): Data {
       const settings: Settings = { ...defaults().settings, ...data.settings }
       settings.lefty = settings.lefty === true
       if (!advances.includes(settings.advance)) settings.advance = 0
+      if (!recallDelays.includes(settings.recallDelay)) settings.recallDelay = 0
       return {
         ...data,
         settings,
@@ -156,6 +223,33 @@ export function streak(p: Profile, day = dayNumber()) {
 export const rate = (hits: number, n: number) => (n ? Math.round((hits * 100) / n) + '%' : '—')
 export const level = (xp: number) => Math.floor(xp / 200) + 1
 export const intervals = [1, 3, 7, 14, 30]
+/** How many recent answers set the pace of a question, and the share of the interval kept
+ *  after 0, 1, or 2 and more misses among them. Starting values to tune, not measured optima. */
+export const recentLimit = 5
+export const missFactors = [1, 0.75, 0.5]
+/** Days until the next review. Stages start at 1; recent holds true for unaided answers. */
+export function reviewInterval(stage: number, recent: readonly boolean[]) {
+  const misses = recent.slice(-recentLimit).filter((solo) => !solo).length
+  const days =
+    intervals[Math.min(stage, intervals.length) - 1] *
+    missFactors[Math.min(misses, missFactors.length - 1)]
+  return Math.min(30, Math.max(1, Math.round(days)))
+}
+/** Which delayed group an answer belongs to, given when the question was last answered. */
+export function recallGap(last: number | undefined, now: number) {
+  if (!last || last > now) return
+  const elapsed = now - last
+  if (elapsed >= dayMs * 7) return 'afterWeek'
+  if (elapsed >= dayMs * 0.5 && dayNumber(now) - dayNumber(last) === 1) return 'nextDay'
+}
+function countRecall(stats: RecallStats, gap: ReturnType<typeof recallGap>, solo: boolean) {
+  const add = (r: Recall): Recall => ({ solo: r.solo + Number(solo), total: r.total + 1 })
+  const next = { ...stats, all: add(stats.all) }
+  if (gap) next[gap] = add(stats[gap])
+  return next
+}
+/** Pass each group to rate(solo, total), which gives '—' when nothing was counted. */
+export const recallStats = (p: Profile): RecallStats => p.recall
 export const ranks = ['未学習', '苦手', '学習中', '習得中', '長期定着']
 export function rank(m?: Memory) {
   if (!m) return 0
@@ -202,9 +296,14 @@ export function record(
       stage: 0,
       delayed: 0,
       retry: false,
+      recent: [],
     }),
   }
   const solo = hit && !hint
+  const recall = countRecall(p.recall, recallGap(past?.last, now), solo)
+  // Extra correct answers before the review date must not push out earlier misses.
+  const counts = !solo || !m.stage || today >= m.due
+  if (counts) m.recent = [...m.recent, solo].slice(-recentLimit)
   m.attempts++
   m.ms += ms
   if (hit) m.hits++
@@ -216,11 +315,11 @@ export function record(
     m.stage = 0
     m.delayed = 0
     m.due = today
-  } else if (!m.stage || today >= m.due) {
+  } else if (counts) {
     // Early drills don't move the review date or count as delayed recall.
     if (m.stage && now - m.last >= dayMs * 0.5) m.delayed++
     m.stage = Math.min(intervals.length, m.stage + 1)
-    m.due = today + intervals[m.stage - 1]
+    m.due = today + reviewInterval(m.stage, m.recent)
   }
   m.last = now
   const day: Day = p.days[today] ?? { total: 0, hits: 0, ms: 0 }
@@ -235,6 +334,7 @@ export function record(
     xp: p.xp + gained,
     ms: p.ms + ms,
     best: Math.max(p.best, combo),
+    recall,
     cards: { ...p.cards, [key]: m },
     days: { ...p.days, [today]: daily },
   }

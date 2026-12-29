@@ -50,6 +50,27 @@
 .hint-row button:first-child:not(:disabled) {
   color: var(--accent);
 }
+.hint-row.waiting button {
+  opacity: 0.6;
+}
+.choices {
+  display: grid;
+}
+.choices > * {
+  grid-area: 1 / 1;
+}
+/* Keep the exact grid or staff height while the choices are hidden. */
+.choices [inert] {
+  visibility: hidden;
+}
+.reveal {
+  place-self: center;
+  min-height: 48px;
+  padding: 0 32px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent);
+}
 .options {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

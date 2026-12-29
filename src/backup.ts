@@ -2,11 +2,16 @@ import {
   accidentals,
   advances,
   badgeNames,
+  emptyRecall,
   intervals,
+  recallDelays,
+  validRecall,
+  validRecent,
   type Data,
   type Day,
   type Memory,
   type Profile,
+  type RecallStats,
   type Settings,
 } from './learning.ts'
 import {
@@ -61,7 +66,7 @@ function oneOf<T>(value: unknown, allowed: readonly T[]) {
 }
 
 function settings(value: unknown): Settings {
-  const o = fields(value, [
+  const names = [
     'instrument',
     'light',
     'jp',
@@ -73,7 +78,8 @@ function settings(value: unknown): Settings {
     'started',
     'lefty',
     'advance',
-  ])
+  ]
+  const o = fields(value, names, ['recallDelay'])
   return {
     instrument: oneOf<Instrument>(o.instrument, ['guitar', 'bass']),
     light: bool(o.light),
@@ -86,10 +92,11 @@ function settings(value: unknown): Settings {
     started: bool(o.started),
     lefty: bool(o.lefty),
     advance: oneOf(o.advance, advances),
+    recallDelay: Object.hasOwn(o, 'recallDelay') ? oneOf(o.recallDelay, recallDelays) : 0,
   }
 }
 function memory(value: unknown): Memory {
-  const o = fields(value, [
+  const names = [
     'attempts',
     'hits',
     'hints',
@@ -101,10 +108,13 @@ function memory(value: unknown): Memory {
     'stage',
     'delayed',
     'retry',
-  ])
+  ]
+  const o = fields(value, names, ['recent'])
   const attempts = integer(o.attempts, 1)
   const hits = integer(o.hits, 0, attempts)
   const best = integer(o.best, 0, hits)
+  const recent = Object.hasOwn(o, 'recent') ? o.recent : []
+  check(validRecent(recent, { attempts, hits }))
   return {
     attempts,
     hits,
@@ -117,7 +127,19 @@ function memory(value: unknown): Memory {
     stage: integer(o.stage, 0, intervals.length),
     delayed: integer(o.delayed, 0, hits),
     retry: bool(o.retry),
+    recent: [...recent],
   }
+}
+function recall(value: unknown, total: number, hits: number): RecallStats {
+  const o = fields(value, ['all', 'nextDay', 'afterWeek'])
+  const [all, nextDay, afterWeek] = [o.all, o.nextDay, o.afterWeek].map((group) => {
+    const g = fields(group, ['solo', 'total'])
+    const count = integer(g.total)
+    return { solo: integer(g.solo, 0, count), total: count }
+  })
+  const stats = { all, nextDay, afterWeek }
+  check(validRecall(stats, { total, hits }))
+  return stats
 }
 function day(value: unknown): Day {
   const o = fields(value, ['total', 'hits'], ['ms'])
@@ -169,28 +191,30 @@ function profile(value: unknown, inst: Instrument): Profile {
     'cards',
     'badges',
   ]
-  // Backups made before this setting existed do not have it.
-  const o = fields(value, names, ['accidentals'])
+  // Backups made before these existed do not have them.
+  const o = fields(value, names, ['accidentals', 'recall'])
   const strings = oneOf(o.strings, Object.keys(tunings[inst]).map(Number))
   const { tuning, activeStrings, badges } = o
   check(validTuning(tuning, strings))
   check(validStrings(activeStrings, strings))
   check(Array.isArray(badges) && new Set(badges).size === badges.length)
   const total = integer(o.total)
+  const hits = integer(o.hits, 0, total)
   return {
     strings,
     tuning: [...(tuning as number[])],
     activeStrings: [...(activeStrings as number[])],
     range: oneOf(o.range, [0, 3, 5, 8, 12]),
-    accidentals: Object.hasOwn(o, 'accidentals') ? oneOf(o.accidentals, accidentals) : 'auto',
+    accidentals: Object.hasOwn(o, 'accidentals') ? oneOf(o.accidentals, accidentals) : 'off',
     xp: integer(o.xp),
     best: integer(o.best),
     total,
-    hits: integer(o.hits, 0, total),
+    hits,
     ms: number(o.ms, 0, maxMs),
     days: map(o.days, dayKey, day),
     cards: map(o.cards, (key) => cardKey(key, inst), memory),
     badges: (badges as unknown[]).map((name) => oneOf(name, badgeNames)),
+    recall: Object.hasOwn(o, 'recall') ? recall(o.recall, total, hits) : emptyRecall(),
   }
 }
 

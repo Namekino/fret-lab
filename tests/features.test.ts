@@ -268,19 +268,19 @@ test('♯・♭なしでは弦を1本に絞っても出題でき、復習にも�
 test('成績の削除は選んだ楽器の記録だけを消し、設定を残す', () => {
   const data = defaults()
   const kept = { tuning: [64, 59, 55, 50, 45, 38], activeStrings: [1, 6], range: 5 }
-  data.guitar = { ...data.guitar, ...kept, accidentals: 'off' }
+  data.guitar = { ...data.guitar, ...kept, accidentals: 'on' }
   for (const inst of instruments)
     data[inst] = record(data[inst], pool(inst, data[inst])[0], true, false, 1000, 1, 1).next
   const next = clearRecords(data, 'guitar')
-  assert.deepEqual(next.guitar, { ...defaults().guitar, ...kept, accidentals: 'off' })
+  assert.deepEqual(next.guitar, { ...defaults().guitar, ...kept, accidentals: 'on' })
   assert.equal(next.bass, data.bass)
   assert.equal(next.settings, data.settings)
   assert.equal(data.guitar.total, 1)
 })
-test('設定がない・壊れている保存データは自動にする', () => {
+test('設定がない・壊れている保存データは♯・♭なしにする', () => {
   const data = defaults()
   const { accidentals: _, ...old } = data.guitar
-  assert.equal(loadFrom({ ...data, guitar: old }).guitar.accidentals, 'auto')
+  assert.equal(loadFrom({ ...data, guitar: old }).guitar.accidentals, 'off')
   const broken = { ...data.guitar, accidentals: 'x' }
-  assert.equal(loadFrom({ ...data, guitar: broken }).guitar.accidentals, 'auto')
+  assert.equal(loadFrom({ ...data, guitar: broken }).guitar.accidentals, 'off')
 })

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, useRef } from 'react'
 import { X } from 'lucide-react'
 import { useAdvance } from './useAdvance'
+import { recallWait, useRecallDelay } from './useRecallDelay'
 import { Board, PitchPair, Staff } from './Instruments'
 import {
   board,
@@ -51,6 +52,8 @@ type Props = {
   save: (next: Profile) => void
   exit: () => void
 }
+/** Ignore choices this long after they replace the reveal button, so a double tap is not an answer. */
+const tapGuardMs = 300
 const titles = {
   fret: 'この位置の音名は？',
   read: '五線譜の音名は？',
@@ -69,9 +72,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
   const [answer, setAnswer] = useState<Answer>()
   const [hint, setHint] = useState(false)
   const [paused, setPaused] = useState(false)
-  const clock = useRef(0)
   const stopDialog = useRef<HTMLDialogElement>(null)
-  const pausedAt = useRef(0)
   const feedback = useRef<HTMLDivElement>(null)
   const { skill, pos, flat } = q,
     n = pos.midi
@@ -81,27 +82,28 @@ export function Quiz({ session, p, s, save, exit }: Props) {
   const matches = board(inst, p.strings, p.tuning).filter((x) => x.midi === n)
   const link = skill === 'toStaff' || skill === 'toBoard'
   const auto = !!answer?.hit && !!s.advance
+  const { ready, reveal, elapsedMs } = useRecallDelay({
+    question: q,
+    delay: s.recallDelay,
+    paused,
+    answered: !!answer,
+  })
   useAdvance(s.advance, auto, paused, nextQuestion)
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-    clock.current = performance.now()
   }, [q, done])
   useLayoutEffect(() => {
     if (answer) feedback.current?.scrollIntoView({ block: 'nearest' })
   }, [answer])
+  function choose(value: number) {
+    if (recallWait(q, s.recallDelay) && elapsedMs() < tapGuardMs) return
+    submit(value)
+  }
   function submit(value: number | null, selected?: Position) {
-    if (answer) return
+    if (answer || !ready) return
     const hit = correct(q, value)
     const run = hit ? combo + 1 : 0
-    const result = record(
-      p,
-      q,
-      hit,
-      hint,
-      Math.round(performance.now() - clock.current),
-      run,
-      s.goal,
-    )
+    const result = record(p, q, hit, hint, Math.round(elapsedMs()), run, s.goal)
     const { next, gained, badges, mission, personal, up } = result
     sound(s, hit, run, up || !!badges.length || mission)
     save(next)
@@ -129,7 +131,6 @@ export function Quiz({ session, p, s, save, exit }: Props) {
   }
   function confirmStop() {
     setPaused(true)
-    pausedAt.current = performance.now()
     stopDialog.current?.showModal()
   }
   if (done) {
@@ -239,10 +240,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
         className="stop-dialog"
         aria-labelledby="stop-title"
         aria-describedby="stop-detail"
-        onClose={() => {
-          setPaused(false)
-          clock.current += performance.now() - pausedAt.current
-        }}
+        onClose={() => setPaused(false)}
       >
         <h2 id="stop-title">練習を中止しますか？</h2>
         <p id="stop-detail" className="muted">
@@ -284,44 +282,44 @@ export function Quiz({ session, p, s, save, exit }: Props) {
           pick={skill === 'toBoard' && !answer ? (x) => submit(x.midi, x) : undefined}
         />
       )}
-      {skill === 'toStaff' ? (
-        <div className="staff-options">
-          {q.choices.map((v, i) => (
-            <button
-              disabled={!!answer}
-              onClick={() => submit(v)}
-              className={'staff-option ' + state(v)}
-              key={v}
-            >
-              <b>{'ABC'[i]}</b>
-              <Staff small inst={inst} midi={v} flat={flat} />
-            </button>
-          ))}
-        </div>
-      ) : (
-        skill !== 'toBoard' && (
-          <div className="options">
-            {options.map((v) => (
+      {skill !== 'toBoard' && (
+        <div className="choices">
+          <div className={skill === 'toStaff' ? 'staff-options' : 'options'} inert={!ready}>
+            {(skill === 'toStaff' ? q.choices : options).map((v, i) => (
               <button
                 key={v}
-                disabled={!!answer}
-                className={'option ' + state(v)}
-                onClick={() => submit(v)}
+                disabled={!ready || !!answer}
+                className={(skill === 'toStaff' ? 'staff-option ' : 'option ') + state(v)}
+                onClick={() => choose(v)}
               >
-                {nameOf(v, flat, s.jp)}
+                {skill === 'toStaff' ? (
+                  <>
+                    <b>{'ABC'[i]}</b>
+                    <Staff small inst={inst} midi={v} flat={flat} />
+                  </>
+                ) : (
+                  nameOf(v, flat, s.jp)
+                )}
               </button>
             ))}
           </div>
-        )
+          {!ready && (
+            <button className="reveal" onClick={reveal}>
+              すぐに表示
+            </button>
+          )}
+        </div>
       )}
       {!answer ? (
         <>
           {hint && <p className="hint">{help}</p>}
-          <div className="hint-row">
-            <button onClick={() => setHint(true)} disabled={hint}>
+          <div className={ready ? 'hint-row' : 'hint-row waiting'}>
+            <button onClick={() => setHint(true)} disabled={!ready || hint}>
               ヒント
             </button>
-            <button onClick={() => submit(null)}>わからない</button>
+            <button onClick={() => submit(null)} disabled={!ready}>
+              わからない
+            </button>
           </div>
         </>
       ) : (

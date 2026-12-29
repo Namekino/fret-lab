@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { makeBackup, maxBackupSize, parseBackup } from '../src/backup.ts'
-import { defaults, pool, record, type Data } from '../src/learning.ts'
+import { defaults, emptyRecall, pool, record, type Data } from '../src/learning.ts'
 
 function sample(): Data {
   const data = defaults()
@@ -30,14 +30,50 @@ function altered(change: (root: Loose, data: Loose) => void) {
 test('両方の楽器と設定をそのまま復元する', () => {
   for (const data of [defaults(), sample()]) assert.deepEqual(parseBackup(makeBackup(data)), data)
 })
-test('♯・♭の設定がない以前のバックアップは自動として復元する', () => {
+test('♯・♭の設定がない以前のバックアップはなしとして復元する', () => {
   const data = sample()
   const root = JSON.parse(makeBackup(data))
   delete root.data.guitar.accidentals
   delete root.data.bass.accidentals
   assert.deepEqual(parseBackup(JSON.stringify(root)), data)
-  data.guitar.accidentals = 'off'
-  assert.equal(parseBackup(makeBackup(data)).guitar.accidentals, 'off')
+  data.guitar.accidentals = 'on'
+  assert.equal(parseBackup(makeBackup(data)).guitar.accidentals, 'on')
+})
+test('新しい項目がないバージョン1のバックアップを復元する', () => {
+  // Written out in full so that it stays the old format.
+  const memory = {
+    ...{ attempts: 3, hits: 2, hints: 1, ms: 4000, run: 1, best: 1 },
+    ...{ last: 1767000000000, due: 20455, stage: 1, delayed: 0, retry: false },
+  }
+  const profile = {
+    ...{ strings: 6, tuning: [], activeStrings: [6], range: 5, xp: 16, best: 2 },
+    ...{ total: 3, hits: 2, ms: 4000, days: { 20451: { total: 3, hits: 2 } } },
+    ...{ cards: { 'fret/64/1-0': memory }, badges: ['初めの一歩'] },
+  }
+  const bass = { ...profile, strings: 4, activeStrings: [], cards: {} }
+  const settings = {
+    ...{ lefty: true, advance: 500, instrument: 'bass', light: true, jp: true, mute: true },
+    ...{ volume: 10, reduced: true, vibration: true, goal: 5, started: true },
+  }
+  const data = { settings, guitar: profile, bass }
+  const added = { accidentals: 'off', recall: emptyRecall() }
+  const restored = parseBackup(JSON.stringify({ app: 'fret-lab', version: 1, data }))
+  assert.deepEqual(restored, {
+    settings: { ...settings, recallDelay: 0 },
+    guitar: { ...profile, ...added, cards: { 'fret/64/1-0': { ...memory, recent: [] } } },
+    bass: { ...bass, ...added },
+  })
+  assert.deepEqual(parseBackup(makeBackup(restored)), restored)
+})
+test('新しい設定・履歴・集計をそのまま往復する', () => {
+  const data = sample()
+  data.settings.recallDelay = 2000
+  const [card] = pool('guitar', data.guitar)
+  const later = Date.now() + 8 * 86400000
+  data.guitar = record(data.guitar, card, true, false, 900, 1, 5, later).next
+  assert.equal(data.guitar.recall.afterWeek.total, 1)
+  assert.ok(Object.values(data.guitar.cards).some((m) => m.recent.includes(false)))
+  assert.deepEqual(parseBackup(makeBackup(data)), data)
 })
 test('別形式・別バージョン・壊れたファイル・巨大なファイルを拒否する', () => {
   for (const json of ['', '{', 'null', '[]', '1', '{}', JSON.stringify(sample())])
@@ -59,6 +95,27 @@ test('不足・余分・不正な値を拒否する', () => {
     volume: (_, d) => (d.settings.volume = 101),
     volumeType: (_, d) => (d.settings.volume = '55'),
     goal: (_, d) => (d.settings.goal = 0),
+    recallDelay: (_, d) => (d.settings.recallDelay = 500),
+    recallDelayType: (_, d) => (d.settings.recallDelay = '1000'),
+    recallDelayNull: (_, d) => (d.settings.recallDelay = null),
+    recallNull: (_, d) => (d.guitar.recall = null),
+    recallMissing: (_, d) => delete d.guitar.recall.nextDay,
+    recallExtra: (_, d) => (d.guitar.recall.month = { solo: 0, total: 0 }),
+    recallGroupExtra: (_, d) => (d.guitar.recall.all.rate = 1),
+    recallSolo: (_, d) => (d.guitar.recall.nextDay = { solo: 2, total: 1 }),
+    recallNegative: (_, d) => (d.guitar.recall.nextDay = { solo: -1, total: 1 }),
+    recallFraction: (_, d) => (d.guitar.recall.nextDay = { solo: 0.5, total: 1 }),
+    recallType: (_, d) => (d.guitar.recall.all.total = '1'),
+    recallTotal: (_, d) => (d.guitar.recall.all.total = d.guitar.total + 1),
+    recallDelayedTotal: (_, d) => (d.guitar.recall.nextDay = { solo: 0, total: d.guitar.total }),
+    recentNull: (_, d) => (d.guitar.cards[key].recent = null),
+    recentType: (_, d) => (d.guitar.cards[key].recent = [0]),
+    recentLong: (_, d) => {
+      d.guitar.cards[key].attempts = 9
+      d.guitar.cards[key].recent = Array(6).fill(false)
+    },
+    recentMoreThanAttempts: (_, d) => (d.guitar.cards[key].recent = [false, false]),
+    recentMoreThanHits: (_, d) => (d.guitar.cards[key].recent = [true]),
     strings: (_, d) => (d.bass.strings = 8),
     stringsType: (_, d) => (d.bass.strings = '4'),
     range: (_, d) => (d.bass.range = 4),

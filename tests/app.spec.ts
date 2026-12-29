@@ -143,6 +143,215 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   await page.reload()
   expect((await data(page)).bass.total).toEqual(1)
 })
+async function freezeQuizClock(page: Page) {
+  const now = Date.now()
+  await page.clock.install({ time: new Date(now) })
+  await page.clock.pauseAt(new Date(now + 60_000))
+}
+
+for (const width of [390, 320]) {
+  for (const theme of ['dark', 'light']) {
+    test(`選択肢の待機・早期表示と自力正解率 ${width}px ${theme}`, async ({ page }) => {
+      const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+      const capture = (name: string) => shot(page, `recall-${width}-${theme}-${name}`)
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 568 })
+      await tap('設定')
+      const setting = page.getByLabel('選択肢の表示')
+      await expect(setting).toHaveValue('0')
+      await expect(setting.locator('option')).toHaveText(['すぐ', '1秒後', '2秒後'])
+      await page.getByLabel('テーマ').selectOption(theme === 'light' ? '1' : '0')
+      await setting.selectOption('2000')
+      await page.reload()
+      await tap('設定')
+      await expect(setting).toHaveValue('2000')
+      await capture('settings')
+      await tap('戻る')
+      await freezeQuizClock(page)
+      await tap('3問の練習を始める')
+      await expect(page.locator('.ask')).toBeVisible()
+      const hint = page.getByRole('button', { name: 'ヒント' })
+      const skip = page.getByRole('button', { name: 'わからない' })
+      const choices = page.locator('.choices')
+      const option = page.locator('.option').first()
+      await expect(option).toBeHidden()
+      await expect(option).toBeDisabled()
+      await expect(hint).toBeDisabled()
+      await expect(skip).toBeDisabled()
+      await capture('waiting')
+      const before = await choices.boundingBox()
+      await page.clock.runFor(800)
+      await tap('すぐに表示')
+      await expect(option).toBeVisible()
+      await expect(option).toBeEnabled()
+      await expect(hint).toBeEnabled()
+      await expect(skip).toBeEnabled()
+      expect(await choices.boundingBox()).toEqual(before)
+      await capture('choices')
+      await page.clock.runFor(350)
+      await answerGuitar(page)
+      const { guitar } = await data(page)
+      expect(guitar.ms).toBe(350)
+      expect(guitar.xp).toBe(10)
+      await tap('次の問題')
+      await tap('すぐに表示')
+      await hint.tap()
+      await expect(hint).toBeDisabled()
+      await expect(hint).toHaveCSS('opacity', '1')
+      await page.clock.runFor(300)
+      await answerGuitar(page)
+      await stopPractice(page)
+      await tap('記録')
+      const stats = page.getByRole('region', { name: '自力での正解率' })
+      await expect(stats).toContainText('計測開始以降')
+      const rows = stats.locator('.recall-row')
+      await expect(rows.locator('span')).toHaveText(['全回答', '翌日', '7日以上あけた復習'])
+      await expect(rows.locator('small')).toHaveText(['1/2', '', ''])
+      await expect(rows.locator('b')).toHaveText(['50%', '—', '—'])
+      await capture('stats')
+      await tap('ベース')
+      await expect(rows.locator('small')).toHaveText(['', '', ''])
+      await expect(rows.locator('b')).toHaveText(['—', '—', '—'])
+    })
+  }
+}
+
+test('待機中に中止・再開して残り時間で表示し、次の問題の選択肢は初回描画から隠す', async ({
+  page,
+}) => {
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+  await tap('設定')
+  await page.getByLabel('選択肢の表示').selectOption('1000')
+  await tap('戻る')
+  await freezeQuizClock(page)
+  await tap('3問の練習を始める')
+  const option = page.locator('.option').first()
+  await page.clock.runFor(400)
+  await tap('中止')
+  await page.clock.runFor(3000)
+  await expect(option).toBeHidden()
+  await tap('練習を続ける')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.clock.runFor(599)
+  await expect(option).toBeHidden()
+  await page.clock.runFor(1)
+  await expect(option).toBeVisible()
+  await page.clock.runFor(200)
+  await tap('中止')
+  await page.clock.runFor(2000)
+  await tap('練習を続ける')
+  await page.clock.runFor(300)
+  await tap('わからない')
+  expect((await data(page)).guitar.ms).toBe(500)
+  // Observe the very first DOM update, before the browser can paint the next question.
+  const firstFrame = await page.locator('.advance').evaluate(
+    (next: HTMLButtonElement) =>
+      new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (next.isConnected) return
+          observer.disconnect()
+          const choice = document.querySelector<HTMLButtonElement>('.option')
+          resolve(!!choice && choice.disabled && getComputedStyle(choice).visibility === 'hidden')
+        })
+        observer.observe(document.querySelector('.quiz')!, { childList: true, subtree: true })
+        next.click()
+      }),
+  )
+  expect(firstFrame).toBe(true)
+  await page.clock.runFor(999)
+  await expect(option).toBeHidden()
+  await stopPractice(page)
+  expect((await data(page)).guitar.total).toBe(1)
+})
+
+for (const width of [390, 320]) {
+  test(`読譜と五線譜の選択肢の高さ、指板への回答は即時 ${width}px`, async ({ page }) => {
+    const tap = (s: string) => page.getByText(s, { exact: true }).first().tap()
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 })
+    await page.getByLabel('設定').tap()
+    await page.getByLabel('選択肢の表示').selectOption('1000')
+    await page.getByLabel('♯・♭の音').selectOption('on')
+    await page.getByLabel('戻る').tap()
+    await freezeQuizClock(page)
+    await tap('3問の練習を始める')
+    await stopPractice(page)
+    await tap('読譜トレーニング')
+    await expect(page.locator('.staff svg')).toBeVisible()
+    await expect(page.locator('.option')).toHaveCount(12)
+    const choices = page.locator('.choices')
+    const before = await choices.boundingBox()
+    await tap('すぐに表示')
+    expect(await choices.boundingBox()).toEqual(before)
+    await stopPractice(page)
+    await tap('指板を確認')
+    await tap('この音を練習する')
+    await expect(choices).toHaveCount(0)
+    await page.getByLabel('5弦・10フレット').tap()
+    await expect(page.getByText('正解', { exact: true })).toBeVisible()
+    await tap('次の問題')
+    await expect(page.locator('.ask')).toBeVisible()
+    const staff = page.locator('.staff-option').first()
+    await expect(staff).toBeHidden()
+    await expect(staff).toBeDisabled()
+    const staffBefore = await choices.boundingBox()
+    await page.clock.runFor(1000)
+    await expect(staff).toBeVisible()
+    expect(await choices.boundingBox()).toEqual(staffBefore)
+    await page.clock.runFor(300)
+    await staff.tap()
+    await expect(page.locator('.staff-option.hit')).toHaveCount(1)
+  })
+}
+
+for (const width of [390, 320]) {
+  test(`「すぐに表示」のダブルタップでは回答しない ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 })
+    await page.getByLabel('設定').tap()
+    await page.getByLabel('選択肢の表示').selectOption('2000')
+    await page.getByLabel('戻る').tap()
+    await freezeQuizClock(page)
+    await page.locator('.cta').tap()
+    const total = async () => (await data(page)).guitar.total
+    const box = (await page.locator('.reveal').boundingBox())!
+    // Off centre, where a choice appears underneath the button.
+    const x = box.x + box.width / 2 + 20
+    const y = box.y + box.height / 2 + 12
+    await page.touchscreen.tap(x, y)
+    await expect(page.locator('.reveal')).toHaveCount(0)
+    const under = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.className,
+      [x, y],
+    )
+    expect(under).toContain('option')
+    await page.touchscreen.tap(x, y)
+    await page.clock.runFor(299)
+    await page.touchscreen.tap(x, y)
+    await expect(page.locator('.response')).toHaveCount(0)
+    expect(await total()).toBe(0)
+    await page.clock.runFor(1)
+    await page.touchscreen.tap(x, y)
+    await expect(page.locator('.response')).toBeVisible()
+    expect(await total()).toBe(1)
+  })
+}
+
+test('翌日と7日以上あけた復習の自力正解率を別々に表示する', async ({ page }) => {
+  const tap = (s: string) => page.getByText(s, { exact: true }).first().tap()
+  await tap('3問の練習を始める')
+  await stopPractice(page)
+  // Revisit the same G3 question on three dates, including a correct answer with a hint.
+  for (const day of [1, 2, 10]) {
+    await page.clock.setFixedTime(new Date(2026, 4, day, 12))
+    await tap('指板を確認')
+    await tap('この音を練習する')
+    if (day === 2) await tap('ヒント')
+    await page.getByLabel('5弦・10フレット').tap()
+    await stopPractice(page)
+  }
+  await page.getByLabel('記録', { exact: true }).tap()
+  await expect(page.locator('.recall-row small')).toHaveText(['2/3', '0/1', '1/1'])
+  await expect(page.locator('.recall-row b')).toHaveText(['67%', '0%', '100%'])
+})
+
 test('中止の取り消しと途中終了で回答済みの記録だけを残す', async ({ page }) => {
   const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
   await tap('3問の練習を始める')

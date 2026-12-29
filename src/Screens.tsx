@@ -29,12 +29,16 @@ import {
   rank,
   ranks,
   rate,
+  recallDelays,
+  recallStats,
   reviews,
   reviewQueue,
   type Accidentals,
   type Data,
   streak,
   type Profile,
+  type Recall,
+  type RecallDelay,
   type Settings,
 } from './learning.ts'
 
@@ -152,6 +156,12 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
   const today = dayNumber()
   const due = reviewQueue(s.instrument, p)
   const all = board(s.instrument, p.strings, p.tuning)
+  const recall = recallStats(p)
+  const recallRows: [string, Recall][] = [
+    ['全回答', recall.all],
+    ['翌日', recall.nextDay],
+    ['7日以上あけた復習', recall.afterWeek],
+  ]
   const records = Object.entries(p.cards)
   const [speed, setSpeed] = useState(false)
   const week = Array.from({ length: 7 }, (_, i) => p.days[today + i - 6])
@@ -217,6 +227,19 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
           <span>最高連続正解 {p.best}問</span>
         </div>
       </div>
+      <section className="panel" aria-labelledby="recall-title">
+        <div className="row">
+          <b id="recall-title">自力での正解率</b>
+          <small>計測開始以降</small>
+        </div>
+        {recallRows.map(([label, { solo, total }]) => (
+          <div className="recall-row" key={label}>
+            <span>{label}</span>
+            <small>{total ? solo + '/' + total : ''}</small>
+            <b>{rate(solo, total)}</b>
+          </div>
+        ))}
+      </section>
       <div className="panel">
         <div className="row">
           <b>指板の習熟マップ</b>
@@ -403,6 +426,19 @@ export function Config({ p, s, back, edit, update, data, restore, clear }: Confi
         <h2>学習・表示</h2>
         <div className="settings">
           <label>
+            選択肢の表示
+            <select
+              value={s.recallDelay}
+              onChange={(e) => edit({ recallDelay: +e.target.value as RecallDelay })}
+            >
+              {recallDelays.map((delay) => (
+                <option key={delay} value={delay}>
+                  {delay ? delay / 1000 + '秒後' : 'すぐ'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             正解後の進み方
             <select
               value={s.advance}
@@ -430,10 +466,10 @@ export function Config({ p, s, back, edit, update, data, restore, clear }: Confi
               value={p.accidentals}
               onChange={(e) => update({ accidentals: e.target.value as Accidentals })}
             >
+              <option value="off">なし</option>
               <option value="auto">
                 自動（今は{curriculum({ ...p, accidentals: 'auto' }).chromatic ? 'あり' : 'なし'}）
               </option>
-              <option value="off">なし</option>
               <option value="on">あり</option>
             </select>
           </label>
