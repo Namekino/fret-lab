@@ -148,7 +148,7 @@ export function Board({
                 ? '?'
                 : wrong
                   ? '×'
-                  : (same && reveal) || (explore && (isNatural(n) || profile.accidentals !== 'off'))
+                  : (same && reveal) || (explore && isNatural(n))
                     ? nameOf(n, flat)
                     : ''
             const touched = selected?.string === s && selected.fret === f

@@ -393,6 +393,16 @@ test('待機中に中止・再開して残り時間で表示し、次の問題�
   page,
 }) => {
   const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+  // The close event arrives after the dialog disappears. Wait for it before moving the clock.
+  const resume = async () => {
+    const dialog = page.locator('.stop-dialog')
+    await dialog.evaluate((el) => {
+      delete el.dataset.closed
+      el.addEventListener('close', () => (el.dataset.closed = 'yes'), { once: true })
+    })
+    await tap('練習を続ける')
+    await expect(dialog).toHaveAttribute('data-closed', 'yes')
+  }
   await tap('設定')
   await page.getByLabel('選択肢の表示').selectOption('1000')
   await tap('戻る')
@@ -403,7 +413,7 @@ test('待機中に中止・再開して残り時間で表示し、次の問題�
   await tap('中止')
   await page.clock.runFor(3000)
   await expect(option).toBeHidden()
-  await tap('練習を続ける')
+  await resume()
   await expect(page.getByRole('dialog')).toBeHidden()
   await page.clock.runFor(599)
   await expect(option).toBeHidden()
@@ -412,7 +422,7 @@ test('待機中に中止・再開して残り時間で表示し、次の問題�
   await page.clock.runFor(200)
   await tap('中止')
   await page.clock.runFor(2000)
-  await tap('練習を続ける')
+  await resume()
   await page.clock.runFor(300)
   await tap('わからない')
   expect((await data(page)).guitar.ms).toBe(500)
@@ -706,6 +716,12 @@ test('♯・♭の有無を選べ、指板はテーマによらずローズウ�
   await page.getByText('指板トレーニング', { exact: true }).tap()
   await expect(page.locator('.option')).toHaveCount(12)
   await stopPractice(page)
+  // The explorer lists natural notes only, even when sharps and flats are asked.
+  await page.getByText('指板を確認', { exact: true }).tap()
+  await expect(page.locator('.fret em')).toHaveCount(48)
+  await expect(page.locator('.fret em').filter({ hasText: /[♯♭]/ })).toHaveCount(0)
+  await shot(page, 'board-natural')
+  await page.getByLabel('戻る').tap()
   await choose('off')
   await expect(page.locator('.range')).toContainText('♯・♭ なし')
   await page.getByText('指板トレーニング', { exact: true }).tap()
