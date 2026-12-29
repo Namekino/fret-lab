@@ -46,6 +46,8 @@ type Answer = Attempt & {
   personal: boolean
   selected?: Position
   value: number | null
+  /** The records as they were, to take the answer back. */
+  before: Profile
 }
 
 type Props = {
@@ -57,6 +59,8 @@ type Props = {
 }
 /** Ignore choices this long after they replace the reveal button, so a double tap is not an answer. */
 const tapGuardMs = 300
+/** Wrong taps on the fretboard, where the targets are small, can be taken back this many times. */
+const undoLimit = 2
 const titles = {
   fret: 'この位置の音名は？',
   read: '五線譜の音名は？',
@@ -67,10 +71,12 @@ export function Quiz({ session, p, s, save, exit }: Props) {
   const { mode, count, focus, review } = session,
     inst = s.instrument
   const [history, setHistory] = useState<Answer[]>([])
+  /** Questions whose answers were taken back. They are not asked again in this session. */
+  const [undone, setUndone] = useState<Card[]>([])
   const prompt = (answers: Answer[]) =>
     review
       ? question(review[answers.length], curriculum(p, review[answers.length].skill).chromatic, p)
-      : draw(inst, p, mode, answers, focus)
+      : draw(inst, p, mode, answers, focus, undone)
   const [q, setQ] = useState(() => prompt([]))
   const [answer, setAnswer] = useState<Answer>()
   const [hint, setHint] = useState(false)
@@ -132,6 +138,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
       up,
       selected,
       value,
+      before: p,
     })
   }
   function nextQuestion() {
@@ -139,6 +146,19 @@ export function Quiz({ session, p, s, save, exit }: Props) {
     const attempts = [...history, answer]
     setHistory(attempts)
     if (attempts.length < count) setQ(prompt(attempts))
+    setAnswer(undefined)
+    setHint(false)
+  }
+  const canUndo = !!answer?.selected && !answer.hit && undone.length < undoLimit
+  function undo() {
+    if (!answer || !canUndo || stopDialog.current?.open) return
+    const { before } = answer
+    const taken = [...undone, q]
+    // Saving merges, so clear what the first answer may have added.
+    save({ byMode: undefined, ...before })
+    setUndone(taken)
+    // The answer has been shown, so ask something else, outside a prepared review list.
+    setQ(draw(inst, before, mode, history, focus, [...taken, ...(review ?? [])]))
     setAnswer(undefined)
     setHint(false)
   }
@@ -406,6 +426,11 @@ export function Quiz({ session, p, s, save, exit }: Props) {
             )}
             {history.length + 1 === count ? '結果を見る' : '次の問題'}
           </button>
+          {canUndo && (
+            <button className="undo" onClick={undo}>
+              押し間違えたので取り消す
+            </button>
+          )}
         </div>
       )}
     </section>

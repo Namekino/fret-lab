@@ -204,6 +204,10 @@ test('復習待ち全件と今回の復習上限を区別する', async ({ page 
 
 /** Set the data before the app starts, as its first save would overwrite a later change. */
 async function seed(page: Page, saved: Data) {
+  // WebKit reports an error when a reload interrupts the service worker being registered.
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
   await page.addInitScript(
     ([key, json]) => localStorage.setItem(key, json),
     [storageKey, JSON.stringify(saved)],
@@ -265,6 +269,106 @@ test('モード別の成績を区別し、今日の復習・再読み込み・�
   await tap('ベース')
   await expect(page.locator('.mode-scores')).toHaveCount(0)
   await expect(reviewed).toHaveCount(0)
+})
+/** Tap a note above every early question, so it is always wrong. Returns the right pitch. */
+async function missOnBoard(page: Page) {
+  await page.getByLabel('1弦・12フレット').tap()
+  await expect(page.getByText('正しい答え', { exact: true })).toBeVisible()
+  return /実音 (\S+)/.exec(await page.locator('.feedback').innerText())![1]
+}
+test('指板の押し間違いを取り消すと記録が回答前に戻り、別の問題に替わる', async ({ page }) => {
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+  const undo = page.getByRole('button', { name: '押し間違えたので取り消す' })
+  const counter = page.locator('.quiz header b')
+  await page.setViewportSize({ width: 320, height: 568 })
+  await tap('3問の練習を始める')
+  await stopPractice(page)
+  const untouched = await data(page)
+  await page.getByText('指板を確認', { exact: true }).tap()
+  await tap('この音を練習する')
+
+  // The very first answer: nothing at all may remain.
+  expect(await missOnBoard(page)).toBe('G3')
+  expect((await data(page)).guitar.total).toBe(1)
+  await shot(page, 'undo')
+  await undo.tap()
+  await expect(page.locator('.response')).toHaveCount(0)
+  await expect(counter).toHaveText('1 / 10')
+  expect(await data(page)).toEqual(untouched)
+
+  // The same note is not asked again, and two is the limit.
+  expect(await missOnBoard(page)).not.toBe('G3')
+  await undo.tap()
+  expect(await data(page)).toEqual(untouched)
+  expect(await missOnBoard(page)).not.toBe('G3')
+  await expect(undo).toHaveCount(0)
+  expect((await data(page)).guitar.total).toBe(1)
+})
+test('取り消しても連続正解は続き、選択肢の問題と「わからない」では取り消せない', async ({
+  page,
+}) => {
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+  const undo = page.getByRole('button', { name: '押し間違えたので取り消す' })
+  await tap('3問の練習を始める')
+  // Naming a note: C is wrong unless the open or fretted note is C, so either way no undo.
+  await tap('C')
+  await expect(page.locator('.response')).toBeVisible()
+  await expect(undo).toHaveCount(0)
+  await stopPractice(page)
+  await page.getByText('指板を確認', { exact: true }).tap()
+  await tap('この音を練習する')
+  await page.getByLabel('5弦・10フレット').tap()
+  await expect(undo).toHaveCount(0)
+  await tap('次の問題')
+  await tap('わからない')
+  await expect(undo).toHaveCount(0)
+  await tap('次の問題')
+  await tap('わからない')
+  await expect(undo).toHaveCount(0)
+  await stopPractice(page)
+
+  await page.getByText('指板を確認', { exact: true }).tap()
+  await page.getByLabel('2弦・1フレット').tap()
+  await tap('この音を練習する')
+  await page.getByLabel('2弦・1フレット').tap()
+  await tap('次の問題')
+  // Choosing from staves offers no undo, right or wrong.
+  await page.locator('.staff-option').first().tap()
+  await expect(undo).toHaveCount(0)
+  const combo = await page.locator('.combo').innerText()
+  await tap('次の問題')
+  await expect(page.locator('.playable')).toBeVisible()
+  const before = await data(page)
+  await missOnBoard(page)
+  await undo.tap()
+  await expect(page.locator('.combo')).toHaveText(combo.includes('連続') ? combo : /指板/)
+  await expect(page.locator('.quiz header b')).toHaveText('3 / 10')
+  expect(await data(page)).toEqual(before)
+})
+test('専用復習で取り消しても、残りの復習は予定どおり出題する', async ({ page }) => {
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap()
+  const saved = defaults()
+  saved.settings.started = true
+  for (const card of pool('guitar', saved.guitar)
+    .filter((c) => c.skill === 'toBoard')
+    .slice(0, 2))
+    saved.guitar = record(saved.guitar, card, false, false, 900, 0, 10).next
+  await seed(page, saved)
+  await page.getByLabel('記録', { exact: true }).tap()
+  await tap('苦手な問題を復習する')
+  const first = await missOnBoard(page)
+  await page.getByRole('button', { name: '押し間違えたので取り消す' }).tap()
+  await expect(page.locator('.quiz header b')).toHaveText('1 / 2')
+  const { guitar } = await data(page)
+  expect([guitar.total, guitar.byMode]).toEqual([2, undefined])
+  await tap('わからない')
+  await tap('次の問題')
+  await expect(page.locator('.quiz header b')).toHaveText('2 / 2')
+  const second = await missOnBoard(page)
+  expect(second).not.toBe(first)
+  await tap('結果を見る')
+  await expect(page.getByText('2問中0問を自力で正解')).toBeVisible()
+  expect((await data(page)).guitar.byMode?.review.total).toBe(2)
 })
 test('翌日になると、今日の復習完了数は0に戻る', async ({ page }) => {
   const saved = defaults()

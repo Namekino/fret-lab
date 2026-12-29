@@ -337,6 +337,20 @@ test('個別と自動で苦手・復習を共有する', (t) => {
   for (const skill of ['fret', 'read'] as const)
     for (let i = 0; i < 20; i++) assert.equal(draw('guitar', p, skill, []).skill, skill)
 })
+test('取り消した問題は、ほかに問題がある限り出さない', (t) => {
+  control(t)
+  const p = filled({ weak: 1 })
+  const weak = draw('guitar', p, 'auto', [])
+  assert.equal(weak.kind, 'weak')
+  for (const mode of ['auto', weak.skill === 'toBoard' ? 'link' : 'auto'] as const)
+    for (let i = 0; i < 20; i++)
+      assert.notEqual(id(draw('guitar', p, mode, [], undefined, [weak])), id(weak))
+  const pos = board('guitar', 6)[3]
+  const first = draw('guitar', p, 'link', [], pos)
+  assert.notEqual(id(draw('guitar', p, 'link', [], pos, [first])), id(first))
+  // Skipping everything still leaves a question to ask.
+  assert.ok(draw('guitar', p, 'auto', [], undefined, pool('guitar', p)))
+})
 test('確認画面で選んだ範囲外の音を出題し、間違えたら再出題する', (t) => {
   control(t)
   const pos = board('guitar', 6).find((x) => x.string === 3 && x.fret === 11)!

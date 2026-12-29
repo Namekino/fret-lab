@@ -612,16 +612,22 @@ function autoSkill(p: Profile) {
   // The extra step every 10 stops the same skill meeting the same slot of the mix each session.
   return rotation[(done + Math.floor(done / 10)) % rotation.length]
 }
+/** Questions in skip are avoided while there are others to ask. */
 export function draw(
   inst: Instrument,
   p: Profile,
   mode: Mode,
   history: Attempt[],
   focus?: Position,
+  skip: readonly Card[] = [],
 ): Question {
   const ask = (card: Card) => question(card, curriculum(p, card.skill).chromatic, p)
   const i = history.length
-  if (focus && i < 2) return ask({ pos: focus, skill: i === 0 ? 'toBoard' : 'toStaff' })
+  const skipped = new Set(skip.map(id))
+  if (focus && i < 2) {
+    const card: Card = { pos: focus, skill: i === 0 ? 'toBoard' : 'toStaff' }
+    if (!skipped.has(id(card))) return ask(card)
+  }
   const allowed: Skill[] =
     mode === 'auto' ? skills : mode === 'link' ? ['toBoard', 'toStaff'] : [mode]
   const target = mode === 'auto' ? autoSkill(p) : allowed[i % allowed.length]
@@ -644,6 +650,8 @@ export function draw(
       const retry = last >= 0 && gap >= 3 && !history[last].solo
       return { card, m, kind: kindOf(m, dayNumber(now)), gap, retry }
     })
+  const others = candidates.filter((c) => !skipped.has(id(c.card)))
+  if (others.length) candidates = others
   if (mode === 'auto') candidates = autoCandidates(candidates, history)
   const opening = new Set(skills.filter((skill) => curriculum(p, skill).stage === 0))
   let best = candidates[0]
