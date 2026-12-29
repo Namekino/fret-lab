@@ -13,6 +13,7 @@ import {
   type Mode,
 } from '../src/music.ts'
 import {
+  clearRecords,
   dayNumber,
   defaults,
   draw,
@@ -171,10 +172,7 @@ test('弦の絞り込みを復習にも反映する', () => {
   const cards = pool('guitar', p).filter((c) => c.skill === 'fret' && c.pos.fret === 0)
   for (const c of cards) p = record(p, c, false, false, 1000, 0, 10, start).next
   p.activeStrings = [2]
-  for (const found of [
-    reviews('guitar', p, dayNumber(start)),
-    reviewQueue('guitar', p, start),
-  ]) {
+  for (const found of [reviews('guitar', p, dayNumber(start)), reviewQueue('guitar', p, start)]) {
     assert.equal(found.length, 1)
     assert.equal(found[0].pos.string, 2)
   }
@@ -237,4 +235,52 @@ test('復習キューは重複なしで10問まで', () => {
   const queue = reviewQueue('bass', p, start)
   assert.equal(queue.length, 10)
   assert.equal(new Set(queue.map(id)).size, 10)
+})
+
+test('♯・♭の有無は範囲や進み具合より優先し、自動では従来どおり', () => {
+  for (const inst of instruments) {
+    for (const range of [0, 3, 5, 8, 12]) {
+      const p = { ...defaults()[inst], range }
+      const sharps = (accidentals: Profile['accidentals']) =>
+        pool(inst, { ...p, accidentals }).some((c) => !isNatural(c.pos.midi))
+      assert.equal(sharps('off'), false)
+      assert.equal(sharps('on'), true)
+      assert.equal(sharps('auto'), range >= 8)
+      for (const mode of modes) {
+        for (let i = 0; i < 40; i++) {
+          const q = draw(inst, { ...p, accidentals: 'off' }, mode, [])
+          assert.ok(!q.chromatic && !q.flat && q.choices.every(isNatural))
+        }
+      }
+    }
+  }
+})
+test('♯・♭なしでは弦を1本に絞っても出題でき、復習にも♯・♭が出ない', () => {
+  let p: Profile = { ...defaults().guitar, range: 3, accidentals: 'on' }
+  for (const c of pool('guitar', p)) p = record(p, c, false, false, 1000, 0, 10, start).next
+  assert.ok(reviews('guitar', p).some((c) => !isNatural(c.pos.midi)))
+  p.accidentals = 'off'
+  assert.ok(reviews('guitar', p).every((c) => isNatural(c.pos.midi)))
+  assert.ok(reviewQueue('guitar', p).every((c) => isNatural(c.pos.midi)))
+  for (let string = 1; string <= 6; string++)
+    assert.ok(pool('guitar', { ...p, activeStrings: [string] }).length > 0)
+})
+test('成績の削除は選んだ楽器の記録だけを消し、設定を残す', () => {
+  const data = defaults()
+  const kept = { tuning: [64, 59, 55, 50, 45, 38], activeStrings: [1, 6], range: 5 }
+  data.guitar = { ...data.guitar, ...kept, accidentals: 'off' }
+  for (const inst of instruments)
+    data[inst] = record(data[inst], pool(inst, data[inst])[0], true, false, 1000, 1, 1).next
+  const next = clearRecords(data, 'guitar')
+  assert.deepEqual(next.guitar, { ...defaults().guitar, ...kept, accidentals: 'off' })
+  assert.equal(next.bass, data.bass)
+  assert.equal(next.settings, data.settings)
+  assert.equal(data.guitar.total, 1)
+})
+test('設定がない・壊れている保存データは自動にする', () => {
+  const data = defaults()
+  const { accidentals: _, ...old } = data.guitar
+  assert.equal(loadFrom({ ...data, guitar: old }).guitar.accidentals, 'auto')
+  const broken = { ...data.guitar, accidentals: 'x' }
+  assert.equal(loadFrom({ ...data, guitar: broken }).guitar.accidentals, 'auto')
 })

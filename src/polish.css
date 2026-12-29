@@ -206,7 +206,25 @@
   scrollbar-width: thin;
   scrollbar-color: var(--track) transparent;
 }
+.wood {
+  position: absolute;
+  inset: 0;
+  grid-column: 3 / -1;
+  background: var(--neck) url('./rosewood.svg');
+}
+/* ローズウッドの上では、テーマによらず同じ配色にする */
+.fret:not(.open),
+.art-wood {
+  --text: #f6ecdc;
+  --bg: #26130d;
+  --track: rgb(255 236 214 / 22%);
+  --accent: #a0d1b7;
+  --on-accent: #162b21;
+  --wire: #d9d3c5;
+  --fret: #b3aa98;
+}
 .board {
+  position: relative;
   display: grid;
   grid-template-columns: 24px repeat(13, minmax(0, 1fr));
   align-items: center;
@@ -238,8 +256,7 @@
   min-width: 0;
   min-height: 0;
   height: 32px;
-  background: var(--neck);
-  border-inline-end: 1px solid var(--fret);
+  border-inline-end: 2px solid var(--fret);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
@@ -247,8 +264,8 @@
   isolation: isolate;
 }
 .open {
-  border-inline-end: 2px solid var(--wire);
-  background: var(--bg);
+  --neck: var(--bg);
+  border-inline-end: 4px solid #e6dcc3;
 }
 .fret i {
   position: absolute;
@@ -265,10 +282,10 @@
 .fret.dot::after {
   content: '';
   position: absolute;
-  bottom: -2px;
-  width: 5px;
-  height: 5px;
-  background: var(--wire);
+  bottom: -3px;
+  width: 6px;
+  height: 6px;
+  background: #efe9dc;
   border-radius: 50%;
 }
 .fret em {

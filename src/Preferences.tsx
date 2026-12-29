@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { Download, Upload, RotateCcw, ChevronDown } from 'lucide-react'
+import { Download, Upload, RotateCcw, ChevronDown, Trash2 } from 'lucide-react'
 import { makeBackup, parseBackup } from './backup'
-import { openRange, pitch, tunings } from './music'
+import { instruments, openRange, pitch, tunings, type Instrument } from './music'
 import type { Data, Profile, Settings } from './learning'
 
 type Props = { p: Profile; s: Settings; update: (changes: Partial<Profile>) => void }
@@ -189,6 +189,74 @@ export function Backup({ data, restore }: { data: Data; restore: (v: Data) => vo
         >
           置き換えて復元
         </button>
+      </dialog>
+    </section>
+  )
+}
+
+export function Clear({ data, clear }: { data: Data; clear: (inst: Instrument) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [target, setTarget] = useState<Instrument>()
+  const [message, setMessage] = useState('')
+  return (
+    <section>
+      <h2>成績の削除</h2>
+      <div className="panel">
+        <p className="muted">楽器ごとに成績を消して、最初からやり直せます。設定は残ります。</p>
+        <div className="backup-buttons">
+          {(Object.keys(instruments) as Instrument[]).map((inst) => (
+            <button
+              key={inst}
+              className="danger"
+              disabled={!data[inst].total}
+              onClick={() => {
+                setMessage('')
+                setTarget(inst)
+                dialog.current?.showModal()
+              }}
+            >
+              <Trash2 size={16} />
+              {instruments[inst]}の成績を削除
+            </button>
+          ))}
+        </div>
+        {message && (
+          <p role="status" className="caption">
+            {message}
+          </p>
+        )}
+      </div>
+      <dialog
+        ref={dialog}
+        className="stop-dialog"
+        aria-labelledby="clear-title"
+        aria-describedby="clear-detail"
+        onClose={() => setTarget(undefined)}
+      >
+        {target && (
+          <>
+            <h2 id="clear-title">{instruments[target]}の成績を削除しますか？</h2>
+            <p className="backup-count">
+              回答 {data[target].total}問 ・ {data[target].xp} XP
+            </p>
+            <p id="clear-detail" className="muted">
+              正解率、習熟度、復習の予定、連続日数、レベル、実績がすべて消えます。元に戻せないため、残したい場合は先にバックアップしてください。
+            </p>
+            <button className="cta" onClick={() => dialog.current?.close()}>
+              キャンセル
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                clear(target)
+                setMessage(instruments[target] + 'の成績を削除しました。')
+                dialog.current?.close()
+              }}
+            >
+              削除する
+            </button>
+          </>
+        )}
       </dialog>
     </section>
   )

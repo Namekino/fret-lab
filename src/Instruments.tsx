@@ -6,6 +6,7 @@ import {
   clef,
   frets,
   id,
+  isNatural,
   location,
   nameOf,
   notation,
@@ -131,6 +132,7 @@ export function Board({
       <div className="scroll" ref={scroller} dir={lefty ? 'rtl' : 'ltr'}>
         <div className={'board ' + (big ? 'zoomed' : '')}>
           <FretNumbers />
+          {!heat && <div className="wood" style={{ gridRow: '2 / span ' + strings }} />}
           {board(inst, strings, tuning).map((p) => {
             const { string: s, fret: f, midi: n } = p
             const match = target?.string === s && target.fret === f
@@ -146,7 +148,7 @@ export function Board({
                 ? '?'
                 : wrong
                   ? '×'
-                  : (same && reveal) || explore
+                  : (same && reveal) || (explore && (isNatural(n) || profile.accidentals !== 'off'))
                     ? nameOf(n, flat)
                     : ''
             const touched = selected?.string === s && selected.fret === f

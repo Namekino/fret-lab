@@ -17,6 +17,9 @@ import {
 /** Milliseconds before moving on after a correct answer. 0 is manual. */
 export type Advance = 0 | 500 | 1000
 export const advances: readonly Advance[] = [0, 500, 1000]
+/** Whether sharps and flats are asked. 'auto' adds them as the learner progresses. */
+export type Accidentals = 'auto' | 'off' | 'on'
+export const accidentals: readonly Accidentals[] = ['auto', 'off', 'on']
 export type Settings = {
   lefty: boolean
   advance: Advance
@@ -52,6 +55,7 @@ export type Profile = {
   /** 1-based string numbers to practise. Empty means all. */
   activeStrings: number[]
   range: number
+  accidentals: Accidentals
   xp: number
   best: number
   total: number
@@ -69,6 +73,7 @@ function fresh(strings: number): Profile {
     tuning: [],
     activeStrings: [],
     range: 0,
+    accidentals: 'auto',
     xp: 0,
     best: 0,
     total: 0,
@@ -98,6 +103,14 @@ export function defaults(): Data {
     bass: fresh(4),
   }
 }
+/** Erase the learning records of one instrument, keeping its practice settings. */
+export function clearRecords(data: Data, inst: Instrument): Data {
+  const { strings, tuning, activeStrings, range, accidentals } = data[inst]
+  return {
+    ...data,
+    [inst]: { ...fresh(strings), tuning, activeStrings, range, accidentals },
+  }
+}
 // Fill in fields added since the data was saved, keeping all learning records.
 function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   const base = defaults()[inst]
@@ -105,6 +118,7 @@ function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   if (!Object.hasOwn(tunings[inst], p.strings)) p.strings = base.strings
   if (!validTuning(p.tuning, p.strings)) p.tuning = []
   if (!validStrings(p.activeStrings, p.strings)) p.activeStrings = []
+  if (!accidentals.includes(p.accidentals)) p.accidentals = 'auto'
   return p
 }
 export function load(): Data {
@@ -250,7 +264,9 @@ export function record(
 export function curriculum(p: Profile) {
   const points = Object.values(p.cards).reduce((sum, m) => sum + Math.min(3, m.best), 0)
   const stage = points < 8 ? 0 : points < 20 ? 1 : points < 40 ? 2 : 3
-  return { stage, max: p.range || [3, 5, 8, 12][stage], chromatic: stage >= 2 || p.range >= 8 }
+  const chromatic =
+    p.accidentals === 'on' || (p.accidentals !== 'off' && (stage >= 2 || p.range >= 8))
+  return { stage, max: p.range || [3, 5, 8, 12][stage], chromatic }
 }
 export function pool(inst: Instrument, p: Profile) {
   const all = board(inst, p.strings, p.tuning)

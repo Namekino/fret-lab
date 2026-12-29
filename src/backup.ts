@@ -1,4 +1,5 @@
 import {
+  accidentals,
   advances,
   badgeNames,
   intervals,
@@ -154,7 +155,7 @@ function map<T>(value: unknown, key: (k: string) => void, item: (v: unknown) => 
   ) as Record<string, T>
 }
 function profile(value: unknown, inst: Instrument): Profile {
-  const o = fields(value, [
+  const names = [
     'strings',
     'tuning',
     'activeStrings',
@@ -167,7 +168,9 @@ function profile(value: unknown, inst: Instrument): Profile {
     'days',
     'cards',
     'badges',
-  ])
+  ]
+  // Backups made before this setting existed do not have it.
+  const o = fields(value, names, ['accidentals'])
   const strings = oneOf(o.strings, Object.keys(tunings[inst]).map(Number))
   const { tuning, activeStrings, badges } = o
   check(validTuning(tuning, strings))
@@ -179,6 +182,7 @@ function profile(value: unknown, inst: Instrument): Profile {
     tuning: [...(tuning as number[])],
     activeStrings: [...(activeStrings as number[])],
     range: oneOf(o.range, [0, 3, 5, 8, 12]),
+    accidentals: Object.hasOwn(o, 'accidentals') ? oneOf(o.accidentals, accidentals) : 'auto',
     xp: integer(o.xp),
     best: integer(o.best),
     total,

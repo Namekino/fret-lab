@@ -30,6 +30,15 @@ function altered(change: (root: Loose, data: Loose) => void) {
 test('両方の楽器と設定をそのまま復元する', () => {
   for (const data of [defaults(), sample()]) assert.deepEqual(parseBackup(makeBackup(data)), data)
 })
+test('♯・♭の設定がない以前のバックアップは自動として復元する', () => {
+  const data = sample()
+  const root = JSON.parse(makeBackup(data))
+  delete root.data.guitar.accidentals
+  delete root.data.bass.accidentals
+  assert.deepEqual(parseBackup(JSON.stringify(root)), data)
+  data.guitar.accidentals = 'off'
+  assert.equal(parseBackup(makeBackup(data)).guitar.accidentals, 'off')
+})
 test('別形式・別バージョン・壊れたファイル・巨大なファイルを拒否する', () => {
   for (const json of ['', '{', 'null', '[]', '1', '{}', JSON.stringify(sample())])
     assert.throws(() => parseBackup(json), Error)
@@ -53,6 +62,8 @@ test('不足・余分・不正な値を拒否する', () => {
     strings: (_, d) => (d.bass.strings = 8),
     stringsType: (_, d) => (d.bass.strings = '4'),
     range: (_, d) => (d.bass.range = 4),
+    accidentals: (_, d) => (d.bass.accidentals = 'some'),
+    nullAccidentals: (_, d) => (d.bass.accidentals = null),
     tuning: (_, d) => (d.guitar.tuning = [40, 45, 50, 55, 59, 64]),
     tuningLength: (_, d) => (d.guitar.tuning = [64]),
     active: (_, d) => (d.guitar.activeStrings = [7]),

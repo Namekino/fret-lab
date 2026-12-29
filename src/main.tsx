@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowLeft, Check, ChartColumn, Settings as Gear } from 'lucide-react'
-import { load, storageKey, dayNumber, type Profile, type Settings } from './learning.ts'
+import {
+  clearRecords,
+  load,
+  storageKey,
+  dayNumber,
+  type Profile,
+  type Settings,
+} from './learning.ts'
 import { instruments, type Instrument } from './music.ts'
 import { Quiz, type Session } from './Quiz'
 import { Start, Switcher } from './Shared'
@@ -84,6 +91,7 @@ function App() {
             edit={edit}
             update={update}
             data={data}
+            clear={(target) => setData((old) => clearRecords(old, target))}
             restore={(restored) => {
               localStorage.setItem(storageKey, JSON.stringify(restored))
               setStorageError(false)

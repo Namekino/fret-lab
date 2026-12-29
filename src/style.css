@@ -16,10 +16,11 @@
   --surface: #292e2b;
   --track: #414945;
   --accent: #a0d1b7;
+  --danger: #f0a8a0;
   --on-accent: #162b21;
   --wire: #c4cbc7;
   --fret: #636e68;
-  --neck: #262b29;
+  --neck: #4a2a20;
   --width: 512px;
   --gutter: 24px;
   color: var(--text);
@@ -35,10 +36,10 @@
   --surface: #ebefeb;
   --track: #d7dfda;
   --accent: #2d674e;
+  --danger: #a63a32;
   --on-accent: #fff;
   --wire: #525c56;
   --fret: #a3aca6;
-  --neck: #eff2ee;
 }
 * {
   box-sizing: border-box;
@@ -200,6 +201,13 @@ header .circle:last-child:not(:only-child) {
 .zoom,
 .reset-tuning {
   color: var(--accent);
+}
+.danger {
+  color: var(--danger);
+}
+.danger:disabled {
+  color: var(--muted);
+  opacity: 0.6;
 }
 .bar {
   height: 4px;
@@ -636,7 +644,8 @@ section > h2 + .panel {
 }
 .backup-buttons {
   justify-content: start;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 0 24px;
 }
 .backup-buttons button {
   font-size: 14px;
@@ -659,7 +668,8 @@ section > h2 + .panel {
 .stop-dialog .cta {
   margin: 24px 0 8px;
 }
-.stop-dialog .secondary {
+.stop-dialog .secondary,
+.stop-dialog .danger {
   width: 100%;
 }
 @media (max-width: 360px) {

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowLeft, ChevronRight, Check, Minus } from 'lucide-react'
-import { Backup, Strings } from './Preferences'
+import { Backup, Clear, Strings } from './Preferences'
 import { Board, PitchPair, Staff } from './Instruments'
 import { Bar, Metrics } from './Shared'
 import { Art } from './Art'
@@ -31,6 +31,7 @@ import {
   rate,
   reviews,
   reviewQueue,
+  type Accidentals,
   type Data,
   streak,
   type Profile,
@@ -92,6 +93,10 @@ export function Practice({
       <button className="row range" onClick={settings}>
         <span>
           出題範囲　0〜{curriculum(p).max}F {p.range ? '' : '（自動）'}
+          <small>
+            ♯・♭ {curriculum(p).chromatic ? 'あり' : 'なし'}
+            {p.accidentals === 'auto' && '（自動）'}
+          </small>
           {!!p.activeStrings.length && <small>対象は{p.activeStrings.join('・')}弦</small>}
         </span>
         <span className="accent">変更</span>
@@ -305,11 +310,12 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
 type ConfigProps = Props & {
   data: Data
   restore: (v: Data) => void
+  clear: (inst: Instrument) => void
   back: () => void
   edit: (v: Partial<Settings>) => void
   update: (v: Partial<Profile>) => void
 }
-export function Config({ p, s, back, edit, update, data, restore }: ConfigProps) {
+export function Config({ p, s, back, edit, update, data, restore, clear }: ConfigProps) {
   const inst = s.instrument
   return (
     <>
@@ -419,6 +425,19 @@ export function Config({ p, s, back, edit, update, data, restore }: ConfigProps)
             </select>
           </label>
           <label>
+            ♯・♭の音
+            <select
+              value={p.accidentals}
+              onChange={(e) => update({ accidentals: e.target.value as Accidentals })}
+            >
+              <option value="auto">
+                自動（今は{curriculum({ ...p, accidentals: 'auto' }).chromatic ? 'あり' : 'なし'}）
+              </option>
+              <option value="off">なし</option>
+              <option value="on">あり</option>
+            </select>
+          </label>
+          <label>
             音名表記
             <select value={+s.jp} onChange={(e) => edit({ jp: !!+e.target.value })}>
               <option value={0}>C / D / E</option>
@@ -445,6 +464,7 @@ export function Config({ p, s, back, edit, update, data, restore }: ConfigProps)
         </div>
       </section>
       <Backup data={data} restore={restore} />
+      <Clear data={data} clear={clear} />
       <p className="caption">学習記録は楽器ごとに保存されます。</p>
     </>
   )
