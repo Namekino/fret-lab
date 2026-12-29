@@ -65,6 +65,45 @@ test('新しい項目がないバージョン1のバックアップを復元す�
   })
   assert.deepEqual(parseBackup(makeBackup(restored)), restored)
 })
+test('モード別の成績と復習の達成日を往復し、なければ補わない', () => {
+  const data = sample()
+  assert.equal(Object.hasOwn(parseBackup(makeBackup(data)).guitar, 'byMode'), false)
+  const missed = pool('guitar', data.guitar)[0]
+  data.guitar = record(data.guitar, missed, false, false, 900, 0, 5, Date.now(), 'auto').next
+  data.guitar = record(data.guitar, missed, true, false, 900, 1, 5, Date.now(), 'review').next
+  assert.ok(Object.values(data.guitar.cards).some((m) => m.reviewed !== undefined))
+  assert.deepEqual(parseBackup(makeBackup(data)), data)
+})
+test('モード別の成績と復習の達成日の不正な値を拒否する', () => {
+  const zero = { total: 0, hits: 0, solo: 0 }
+  const scores = { auto: { total: 2, hits: 1, solo: 1 }, individual: zero, review: zero }
+  const withScores = (value: unknown) => altered((_, d) => (d.guitar.byMode = value))
+  assert.deepEqual(parseBackup(withScores(scores)).guitar.byMode, scores)
+  for (const bad of [
+    null,
+    [],
+    {},
+    { auto: zero, review: zero },
+    { ...scores, link: zero },
+    { ...scores, review: { total: 1, hits: 1 } },
+    { ...scores, review: { ...zero, xp: 1 } },
+    { ...scores, review: { total: 1, hits: 2, solo: 0 } },
+    { ...scores, review: { total: 1, hits: 0, solo: 1 } },
+    { ...scores, review: { total: -1, hits: -1, solo: -1 } },
+    { ...scores, review: { total: 1.5, hits: 0, solo: 0 } },
+    { ...scores, review: { total: '1', hits: 0, solo: 0 } },
+    { ...scores, review: { total: 1e6, hits: 0, solo: 0 } },
+  ])
+    assert.throws(() => parseBackup(withScores(bad)), Error, JSON.stringify(bad))
+  const [missed, solved] = Object.keys(sample().guitar.cards)
+  const withDay = (key: string, day: unknown) =>
+    altered((_, d) => (d.guitar.cards[key].reviewed = day))
+  assert.equal(parseBackup(withDay(solved, 20000)).guitar.cards[solved].reviewed, 20000)
+  for (const day of [null, '1', -1, 1.5, 100_001])
+    assert.throws(() => parseBackup(withDay(solved, day)), Error, String(day))
+  // A question never answered correctly cannot have a finished review.
+  assert.throws(() => parseBackup(withDay(missed, 20000)), Error)
+})
 test('新しい設定・履歴・集計をそのまま往復する', () => {
   const data = sample()
   data.settings.recallDelay = 2000

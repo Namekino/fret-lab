@@ -368,8 +368,19 @@ main > .panel {
   background: var(--surface);
   border-radius: 12px;
 }
-.mode.auto {
+.menu > .row {
   grid-column: 1 / -1;
+}
+.menu h2 {
+  font-size: 16px;
+}
+.batch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 14px;
+  white-space: nowrap;
 }
 .mode-text {
   padding: 12px;
@@ -388,6 +399,9 @@ main > .panel {
   margin-top: 4px;
   font-weight: 400;
   line-height: 20px;
+}
+.tag > span {
+  display: inline-block;
 }
 .art {
   display: block;
@@ -490,6 +504,29 @@ main > .panel {
 .recall-row b {
   text-align: right;
   font-size: 15px;
+}
+.skill-summary > .row:first-child {
+  margin-bottom: 4px;
+}
+.mode-scores {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: end;
+}
+.mode-scores th,
+.mode-scores td {
+  padding: 8px 0;
+  text-align: inherit;
+  font-weight: 400;
+}
+.mode-scores th:first-child {
+  text-align: start;
+}
+.mode-scores thead {
+  color: var(--muted);
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
 }
 .panel .row + .bar {
   margin-top: 8px;

@@ -128,20 +128,21 @@ test('低フレットと自然音から混合練習、調整後も0〜12Fが常�
   for (const inst of ['bass', 'guitar'] as const) {
     let p = defaults()[inst]
     const seen = new Set<string>()
-    for (let i = 0; i < 80; i++) {
+    // Each skill needs its own 40 points, so this takes longer than one shared range.
+    for (let i = 0; i < 400; i++) {
       const q = draw(inst, p, 'auto', [])
-      const c = curriculum(p)
+      const c = curriculum(p, q.skill)
       if (i < 8) {
         assert.equal(c.max, 3)
         assert.ok(isNatural(q.pos.midi))
       }
       assert.ok(q.pos.fret <= c.max)
       seen.add(q.skill)
-      p = record(p, q, true, false, 2800, 1, 10).next
+      p = record(p, q, true, false, 2800, 1, 10, Date.now(), 'auto').next
     }
-    assert.equal(curriculum(p).max, 12)
+    for (const skill of skills) assert.equal(curriculum(p, skill).max, 12)
     assert.equal(seen.size, 4)
-    assert.equal(curriculum({ ...p, range: 5 }).max, 5)
+    assert.equal(curriculum({ ...p, range: 5 }, 'read').max, 5)
     assert.equal(board(inst, p.strings).length, p.strings * 13)
   }
 })

@@ -79,6 +79,7 @@ function App() {
     </div>
   )
   const remaining = s.goal - (p.days[dayNumber()]?.total ?? 0)
+  const autoCount = remaining > 0 ? Math.min(10, remaining) : 10
   return (
     <div className={inst + (s.reduced ? ' reduced' : '')}>
       <main>
@@ -163,10 +164,10 @@ function App() {
               <Practice
                 p={p}
                 s={s}
+                autoCount={autoCount}
                 start={(mode) => {
                   if (mode === 'explore') return setPage('explore')
-                  const goal = mode === 'auto' && remaining > 0
-                  start({ mode, count: goal ? Math.min(10, remaining) : 10 })
+                  start({ mode, count: mode === 'auto' ? autoCount : 10 })
                 }}
                 settings={() => setConfig(true)}
               />

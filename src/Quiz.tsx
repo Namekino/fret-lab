@@ -8,11 +8,13 @@ import {
   correct,
   frets,
   location,
+  labels,
   modes,
   nameOf,
   natural,
   pitch,
   positionPrompt,
+  skills,
   type Mode,
   type Position,
   type Card,
@@ -25,6 +27,7 @@ import {
   rate,
   record,
   reviews,
+  sourceOf,
   type Profile,
   type Settings,
   type Attempt,
@@ -66,7 +69,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
   const [history, setHistory] = useState<Answer[]>([])
   const prompt = (answers: Answer[]) =>
     review
-      ? question(review[answers.length], curriculum(p).chromatic, p)
+      ? question(review[answers.length], curriculum(p, review[answers.length].skill).chromatic, p)
       : draw(inst, p, mode, answers, focus)
   const [q, setQ] = useState(() => prompt([]))
   const [answer, setAnswer] = useState<Answer>()
@@ -103,7 +106,17 @@ export function Quiz({ session, p, s, save, exit }: Props) {
     if (answer || !ready) return
     const hit = correct(q, value)
     const run = hit ? combo + 1 : 0
-    const result = record(p, q, hit, hint, Math.round(elapsedMs()), run, s.goal)
+    const result = record(
+      p,
+      q,
+      hit,
+      hint,
+      Math.round(elapsedMs()),
+      run,
+      s.goal,
+      Date.now(),
+      sourceOf(mode, !!review),
+    )
     const { next, gained, badges, mission, personal, up } = result
     sound(s, hit, run, up || !!badges.length || mission)
     save(next)
@@ -139,6 +152,12 @@ export function Quiz({ session, p, s, save, exit }: Props) {
     const badges = history.flatMap((h) => h.badges)
     const xp = history.reduce((sum, h) => sum + h.xp, 0)
     const due = reviews(inst, p).length
+    const breakdown = skills
+      .map((skill) => {
+        const answers = history.filter(({ card }) => card.skill === skill)
+        return { skill, total: answers.length, solo: answers.filter((a) => a.solo).length }
+      })
+      .filter(({ total }) => total > 0)
     return (
       <>
         <header>
@@ -148,7 +167,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
           {history.some((h) => h.personal) && <span className="accent">連続正解の記録を更新</span>}
         </header>
         <section className="result">
-          <h1>{review ? '復習の結果' : '練習の結果'}</h1>
+          <h1>{review ? '復習の結果' : mode === 'auto' ? 'おまかせの結果' : '個別練習の結果'}</h1>
           <p>
             {count}問中{history.filter((h) => h.solo).length}問を自力で正解
           </p>
@@ -165,6 +184,23 @@ export function Quiz({ session, p, s, save, exit }: Props) {
             ['獲得XP', '+' + xp],
           ]}
         />
+        {breakdown.length > 1 && (
+          <section className="panel" aria-labelledby="breakdown-title">
+            <div className="row">
+              <b id="breakdown-title">今回の自力正解率</b>
+              <small>分野別</small>
+            </div>
+            {breakdown.map(({ skill, solo, total }) => (
+              <div className="recall-row" key={skill}>
+                <span>{labels[skill]}</span>
+                <small>
+                  {solo}/{total}
+                </small>
+                <b>{rate(solo, total)}</b>
+              </div>
+            ))}
+          </section>
+        )}
         {history.some((h) => h.up) && (
           <div className="reward">
             <b>レベル{level(p.xp)}に到達</b>
@@ -188,7 +224,7 @@ export function Quiz({ session, p, s, save, exit }: Props) {
             <span>{due}問</span>
           </div>
           <p className="muted">
-            {due ? '次の練習で優先して出題します。' : '復習日になると再び出題します。'}
+            {due ? 'おまかせと各分野の練習で復習できます。' : '復習日になると再び出題します。'}
           </p>
         </div>
         <button className="cta" onClick={exit}>

@@ -4,12 +4,17 @@ import {
   badgeNames,
   emptyRecall,
   intervals,
+  maxDay,
   recallDelays,
+  sources,
+  validByMode,
   validRecall,
   validRecent,
+  validReviewed,
   type Data,
   type Day,
   type Memory,
+  type ModeScores,
   type Profile,
   type RecallStats,
   type Settings,
@@ -32,7 +37,6 @@ const version = 1
 export const maxBackupSize = 5_000_000
 const maxCount = 1e9
 const maxMs = 1e15
-const maxDay = 100_000
 
 function check(ok: boolean): asserts ok {
   if (!ok) throw new Error('バックアップの内容が正しくありません。')
@@ -109,13 +113,13 @@ function memory(value: unknown): Memory {
     'delayed',
     'retry',
   ]
-  const o = fields(value, names, ['recent'])
+  const o = fields(value, names, ['recent', 'reviewed'])
   const attempts = integer(o.attempts, 1)
   const hits = integer(o.hits, 0, attempts)
   const best = integer(o.best, 0, hits)
   const recent = Object.hasOwn(o, 'recent') ? o.recent : []
   check(validRecent(recent, { attempts, hits }))
-  return {
+  const result: Memory = {
     attempts,
     hits,
     hints: integer(o.hints, 0, attempts),
@@ -129,6 +133,11 @@ function memory(value: unknown): Memory {
     retry: bool(o.retry),
     recent: [...recent],
   }
+  if (Object.hasOwn(o, 'reviewed')) {
+    check(validReviewed(o.reviewed, { attempts, hits }))
+    result.reviewed = o.reviewed
+  }
+  return result
 }
 function recall(value: unknown, total: number, hits: number): RecallStats {
   const o = fields(value, ['all', 'nextDay', 'afterWeek'])
@@ -140,6 +149,16 @@ function recall(value: unknown, total: number, hits: number): RecallStats {
   const stats = { all, nextDay, afterWeek }
   check(validRecall(stats, { total, hits }))
   return stats
+}
+function byMode(value: unknown, total: number, hits: number): ModeScores {
+  const o = fields(value, [...sources])
+  const [auto, individual, review] = sources.map((source) => {
+    const g = fields(o[source], ['total', 'hits', 'solo'])
+    return { total: integer(g.total), hits: integer(g.hits), solo: integer(g.solo) }
+  })
+  const scores = { auto, individual, review }
+  check(validByMode(scores, { total, hits }))
+  return scores
 }
 function day(value: unknown): Day {
   const o = fields(value, ['total', 'hits'], ['ms'])
@@ -192,7 +211,7 @@ function profile(value: unknown, inst: Instrument): Profile {
     'badges',
   ]
   // Backups made before these existed do not have them.
-  const o = fields(value, names, ['accidentals', 'recall'])
+  const o = fields(value, names, ['accidentals', 'recall', 'byMode'])
   const strings = oneOf(o.strings, Object.keys(tunings[inst]).map(Number))
   const { tuning, activeStrings, badges } = o
   check(validTuning(tuning, strings))
@@ -200,7 +219,7 @@ function profile(value: unknown, inst: Instrument): Profile {
   check(Array.isArray(badges) && new Set(badges).size === badges.length)
   const total = integer(o.total)
   const hits = integer(o.hits, 0, total)
-  return {
+  const result: Profile = {
     strings,
     tuning: [...(tuning as number[])],
     activeStrings: [...(activeStrings as number[])],
@@ -216,6 +235,8 @@ function profile(value: unknown, inst: Instrument): Profile {
     badges: (badges as unknown[]).map((name) => oneOf(name, badgeNames)),
     recall: Object.hasOwn(o, 'recall') ? recall(o.recall, total, hits) : emptyRecall(),
   }
+  if (Object.hasOwn(o, 'byMode')) result.byMode = byMode(o.byMode, total, hits)
+  return result
 }
 
 /** Throws an Error with a message for the user unless the whole backup is valid. */

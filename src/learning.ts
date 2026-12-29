@@ -51,7 +51,16 @@ export type Memory = {
   retry: boolean
   /** Latest answers that count towards the interval, oldest first. True is unaided. */
   recent: boolean[]
+  /** Day number of the latest unaided answer to a question that was due. */
+  reviewed?: number
 }
+/** Where an answer came from. A review session is not an automatic one, whatever its mode. */
+export type Source = 'auto' | 'individual' | 'review'
+export const sources: readonly Source[] = ['auto', 'individual', 'review']
+export const sourceOf = (mode: Mode, review: boolean): Source =>
+  review ? 'review' : mode === 'auto' ? 'auto' : 'individual'
+export type ModeScore = { total: number; hits: number; solo: number }
+export type ModeScores = Record<Source, ModeScore>
 /** Unaided correct answers out of all answers. */
 export type Recall = { solo: number; total: number }
 export type RecallStats = {
@@ -81,6 +90,8 @@ export type Profile = {
   badges: string[]
   /** Counted from when this was added, so all.total can be less than total. */
   recall: RecallStats
+  /** Absent until the first answer with a known source. Earlier answers are not guessed. */
+  byMode?: ModeScores
 }
 export type Data = { settings: Settings; guitar: Profile; bass: Profile }
 export const storageKey = 'fret-lab.v1'
@@ -138,6 +149,8 @@ export function clearRecords(data: Data, inst: Instrument): Data {
   }
 }
 type Counts = Pick<Memory, 'attempts' | 'hits'>
+/** Latest day number accepted in saved data. */
+export const maxDay = 100_000
 export function validRecent(value: unknown, { attempts, hits }: Counts): value is boolean[] {
   return (
     Array.isArray(value) &&
@@ -170,6 +183,24 @@ export function validRecall(
     missed(nextDay) + missed(afterWeek) <= missed(all)
   )
 }
+export function validByMode(
+  value: unknown,
+  { total, hits }: Pick<Profile, 'total' | 'hits'>,
+): value is ModeScores {
+  const scores = sources.map((source) => (value as ModeScores | null | undefined)?.[source])
+  let answers = 0
+  let right = 0
+  for (const s of scores) {
+    if (!s || ![s.total, s.hits, s.solo].every((n) => Number.isSafeInteger(n) && n >= 0))
+      return false
+    if (s.solo > s.hits || s.hits > s.total) return false
+    answers += s.total
+    right += s.hits
+  }
+  return answers <= total && right <= hits
+}
+export const validReviewed = (value: unknown, { hits }: Counts): value is number =>
+  Number.isInteger(value) && Number(value) >= 0 && Number(value) <= maxDay && hits > 0
 // Fill in fields added since the data was saved, keeping all learning records.
 function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   const base = defaults()[inst]
@@ -179,11 +210,15 @@ function upgrade(inst: Instrument, saved: Partial<Profile>): Profile {
   if (!validStrings(p.activeStrings, p.strings)) p.activeStrings = []
   if (!accidentals.includes(p.accidentals)) p.accidentals = base.accidentals
   if (!validRecall(p.recall, p)) p.recall = base.recall
+  if (!validByMode(p.byMode, p)) delete p.byMode
   p.cards = Object.fromEntries(
-    Object.entries(p.cards).map(([key, m]) => [
-      key,
-      m && !validRecent(m.recent, m) ? { ...m, recent: [] } : m,
-    ]),
+    Object.entries(p.cards).map(([key, saved]) => {
+      if (!saved) return [key, saved]
+      const m = { ...saved }
+      if (!validRecent(m.recent, m)) m.recent = []
+      if (!validReviewed(m.reviewed, m)) delete m.reviewed
+      return [key, m]
+    }),
   )
   return p
 }
@@ -248,6 +283,16 @@ function countRecall(stats: RecallStats, gap: ReturnType<typeof recallGap>, solo
   if (gap) next[gap] = add(stats[gap])
   return next
 }
+function countMode(scores: ModeScores | undefined, source: Source, hit: boolean, solo: boolean) {
+  const zero = { total: 0, hits: 0, solo: 0 }
+  const next: ModeScores = { auto: zero, individual: zero, review: zero, ...scores }
+  const { total, hits, solo: alone } = next[source]
+  next[source] = { total: total + 1, hits: hits + Number(hit), solo: alone + Number(solo) }
+  return next
+}
+/** Different questions whose review was finished unaided on this day. */
+export const reviewedOn = (p: Profile, day = dayNumber()) =>
+  Object.values(p.cards).filter((m) => m.reviewed === day).length
 /** Pass each group to rate(solo, total), which gives '—' when nothing was counted. */
 export const recallStats = (p: Profile): RecallStats => p.recall
 export const ranks = ['未学習', '苦手', '学習中', '習得中', '長期定着']
@@ -270,6 +315,7 @@ export const badgeNames = [
   '長期定着',
 ] as const
 
+/** The app always passes source. Without it the answer is left out of the scores by mode. */
 export function record(
   p: Profile,
   card: Card,
@@ -279,6 +325,7 @@ export function record(
   combo: number,
   goal: number,
   now = Date.now(),
+  source?: Source,
 ) {
   const key = id(card),
     today = dayNumber(now)
@@ -321,6 +368,7 @@ export function record(
     m.stage = Math.min(intervals.length, m.stage + 1)
     m.due = today + reviewInterval(m.stage, m.recent)
   }
+  if (past && past.due <= today && solo) m.reviewed = today
   m.last = now
   const day: Day = p.days[today] ?? { total: 0, hits: 0, ms: 0 }
   const daily: Day = { total: day.total + 1, hits: day.hits + Number(hit) }
@@ -338,6 +386,7 @@ export function record(
     cards: { ...p.cards, [key]: m },
     days: { ...p.days, [today]: daily },
   }
+  if (source) next.byMode = countMode(p.byMode, source, hit, solo)
   const checks: Record<(typeof badgeNames)[number], boolean> = {
     初めの一歩: p.total === 0,
     '3問連続正解': combo >= 3,
@@ -361,38 +410,54 @@ export function record(
   }
 }
 
-export function curriculum(p: Profile) {
-  const points = Object.values(p.cards).reduce((sum, m) => sum + Math.min(3, m.best), 0)
-  const stage = points < 8 ? 0 : points < 20 ? 1 : points < 40 ? 2 : 3
-  const chromatic =
-    p.accidentals === 'on' || (p.accidentals !== 'off' && (stage >= 2 || p.range >= 8))
-  return { stage, max: p.range || [3, 5, 8, 12][stage], chromatic }
-}
-export function pool(inst: Instrument, p: Profile) {
+type Course = { stage: number; max: number; chromatic: boolean }
+const stageFrets = [3, 5, 8, 12]
+const stagePoints = [8, 20, 40]
+/** Up to 3 points for each question, by its longest run of unaided answers. */
+const maxPoints = 3
+const allowsSharps = (p: Profile, stage: number) =>
+  p.accidentals === 'on' || (p.accidentals !== 'off' && (stage >= 2 || p.range >= 8))
+function cardsAt(inst: Instrument, p: Profile, skill: Skill, course: Course): Card[] {
   const all = board(inst, p.strings, p.tuning)
   const active = all.filter((x) => p.activeStrings.includes(x.string))
-  const { max, stage, chromatic } = curriculum(p)
-  const positions = (active.length ? active : all)
-    .filter((x) => x.fret <= max && (chromatic || isNatural(x.midi)))
+  let positions = (active.length ? active : all)
+    .filter((x) => x.fret <= course.max && (course.chromatic || isNatural(x.midi)))
     .sort((a, b) => a.fret - b.fret)
-  let staff = positions
-  if (stage === 0 && !p.range) {
+  if (skill !== 'fret' && course.stage === 0 && !p.range) {
     // Keep initial written notes near the staff, unless the chosen strings have none there.
     const [low, high] = inst === 'guitar' ? [48, 65] : [29, 47]
     const near = positions.filter((x) => x.midi >= low && x.midi <= high)
-    if (near.length) staff = near
+    if (near.length) positions = near
   }
-  const cards: Card[] = []
-  for (const skill of skills) {
-    const seen = new Set<number>()
-    for (const pos of skill === 'fret' ? positions : staff) {
-      if (!positionPrompt(skill) && seen.has(pos.midi)) continue
-      seen.add(pos.midi)
-      cards.push({ skill, pos })
-    }
-  }
-  return cards
+  if (!positionPrompt(skill))
+    positions = positions.filter((x, i) => positions.findIndex((y) => y.midi === x.midi) === i)
+  return positions.map((pos) => ({ skill, pos }))
 }
+/** Points needed to leave a stage. With few strings there may not be enough questions to earn
+ *  the usual number, so knowing all of them is enough. */
+function pointsToLeave(p: Profile, skill: Skill, stage: number) {
+  const course = {
+    stage,
+    max: stageFrets[stage],
+    chromatic: allowsSharps({ ...p, range: 0 }, stage),
+  }
+  // A profile does not name its instrument. Six strings fit both, so use the smaller count.
+  const counts = (Object.keys(tunings) as Instrument[])
+    .filter((inst) => Object.hasOwn(tunings[inst], p.strings))
+    .map((inst) => cardsAt(inst, { ...p, range: 0 }, skill, course).length)
+  return Math.min(stagePoints[stage], maxPoints * Math.min(...counts))
+}
+/** Each skill advances on its own answers, so practising one leaves the others as they are. */
+export function curriculum(p: Profile, skill: Skill): Course {
+  let points = 0
+  for (const [key, m] of Object.entries(p.cards))
+    if (key.startsWith(skill + '/')) points += Math.min(maxPoints, m.best)
+  let stage = 0
+  while (stage < stagePoints.length && points >= pointsToLeave(p, skill, stage)) stage++
+  return { stage, max: p.range || stageFrets[stage], chromatic: allowsSharps(p, stage) }
+}
+export const pool = (inst: Instrument, p: Profile) =>
+  skills.flatMap((skill) => cardsAt(inst, p, skill, curriculum(p, skill)))
 export function reviews(inst: Instrument, p: Profile, day = dayNumber()) {
   return pool(inst, p)
     .filter((c) => p.cards[id(c)]?.due <= day)
@@ -410,8 +475,49 @@ export function reviewQueue(inst: Instrument, p: Profile, now = Date.now()): Car
     .sort((a, b) => score(b) - score(a))
     .slice(0, 10)
 }
-export type Attempt = { card: Card; solo: boolean }
-export type Question = Card & { flat: boolean; chromatic: boolean; choices: number[] }
+/** Why the automatic mode asks a question. Every question is in exactly one group. */
+export type Kind = 'due' | 'weak' | 'fresh' | 'check' | 'learning'
+export function kindOf(m: Memory | undefined, today = dayNumber()): Kind {
+  if (!m) return 'fresh'
+  if (rank(m) === 1) return 'weak'
+  if (m.due <= today) return 'due'
+  return rank(m) >= 3 ? 'check' : 'learning'
+}
+/** Questions of each kind per 10 in the automatic mode. Starting values to tune, not measured
+ *  optima. Kinds at 0 are used only when the others run out. The busy mix applies when more than
+ *  busyAt questions are weak or due, and the rest mix when none is weak, due or fresh. */
+export const autoMix: Record<'usual' | 'busy' | 'rest', Record<Kind, number>> & { busyAt: number } =
+  {
+    usual: { due: 4, weak: 3, fresh: 2, check: 1, learning: 0 },
+    busy: { due: 5, weak: 4, fresh: 1, check: 0, learning: 0 },
+    rest: { due: 0, weak: 0, fresh: 0, check: 1, learning: 3 },
+    busyAt: 20,
+  }
+/** The available kind furthest behind its share. Any number of questions keeps the proportions,
+ *  and the share of a missing kind is split among the rest. */
+export function nextKind(used: readonly Kind[], available: ReadonlySet<Kind>, busy = false) {
+  const pressing = (['due', 'weak', 'fresh'] as const).some((kind) => available.has(kind))
+  const mix = !pressing ? autoMix.rest : busy ? autoMix.busy : autoMix.usual
+  let best: Kind | undefined
+  let top = -1
+  for (const kind of Object.keys(mix) as Kind[]) {
+    if (!available.has(kind)) continue
+    const need = mix[kind] / (used.filter((k) => k === kind).length + 0.5)
+    if (need > top) {
+      top = need
+      best = kind
+    }
+  }
+  return best
+}
+/** kind is kept from when the question was drawn, as answering it changes its group. */
+export type Attempt = { card: Card & { kind?: Kind }; solo: boolean }
+export type Question = Card & {
+  flat: boolean
+  chromatic: boolean
+  choices: number[]
+  kind?: Kind
+}
 
 function weighted(notes: number[], weight: (n: number) => number) {
   let left = Math.random() * notes.reduce((sum, n) => sum + weight(n), 0)
@@ -468,6 +574,44 @@ function priority(m: Memory | undefined, now: number) {
     Math.min(m.best, 5)
   )
 }
+type Candidate = { card: Card; m?: Memory; kind: Kind; gap: number; retry: boolean }
+/** Narrow the automatic mode down to the questions that may come next. */
+function autoCandidates(all: Candidate[], history: Attempt[]) {
+  const repeated = (i: number) =>
+    i > 0 && history.slice(0, i).some((h) => id(h.card) === id(history[i].card))
+  // A missed question returns after two others. Two repeats in a row make room for another one.
+  const n = history.length
+  const retries = all.filter((c) => c.retry)
+  if (retries.length && !(repeated(n - 1) && repeated(n - 2))) {
+    const longest = Math.max(...retries.map((c) => c.gap))
+    return retries.filter((c) => c.gap === longest)
+  }
+  // Repeat a question within a session only when there are too few to choose from.
+  let open = all
+  for (const gap of [Infinity, 3, 2]) {
+    const rested = all.filter((c) => c.gap >= gap)
+    if (rested.length) {
+      open = rested
+      break
+    }
+  }
+  const waiting = all.filter((c) => c.kind === 'weak' || c.kind === 'due').length
+  const used = history.flatMap((h) => h.card.kind ?? [])
+  const kind = nextKind(used, new Set(open.map((c) => c.kind)), waiting > autoMix.busyAt)
+  return open.filter((c) => c.kind === kind)
+}
+const basics: Skill[] = [
+  ...(['fret', 'fret', 'read', 'fret', 'read'] as const),
+  ...(['toBoard', 'toStaff', 'fret', 'read', 'toBoard'] as const),
+]
+function autoSkill(p: Profile) {
+  // Only automatic answers move this on, across sessions and reloads.
+  const done = p.byMode?.auto.total ?? 0
+  const beginner = !curriculum(p, 'fret').stage || !curriculum(p, 'read').stage
+  const rotation = beginner ? basics : skills
+  // The extra step every 10 stops the same skill meeting the same slot of the mix each session.
+  return rotation[(done + Math.floor(done / 10)) % rotation.length]
+}
 export function draw(
   inst: Instrument,
   p: Profile,
@@ -475,54 +619,50 @@ export function draw(
   history: Attempt[],
   focus?: Position,
 ): Question {
-  const { stage, chromatic } = curriculum(p)
+  const ask = (card: Card) => question(card, curriculum(p, card.skill).chromatic, p)
   const i = history.length
-  if (focus && i < 2)
-    return question({ pos: focus, skill: i === 0 ? 'toBoard' : 'toStaff' }, chromatic, p)
+  if (focus && i < 2) return ask({ pos: focus, skill: i === 0 ? 'toBoard' : 'toStaff' })
   const allowed: Skill[] =
     mode === 'auto' ? skills : mode === 'link' ? ['toBoard', 'toStaff'] : [mode]
-  const rotation: Skill[] =
-    mode === 'link'
-      ? ['toBoard', 'toStaff']
-      : stage === 0
-        ? ['fret', 'fret', 'read', 'fret', 'read', 'toBoard', 'toStaff', 'fret', 'read', 'toBoard']
-        : skills
-  // Keep the interleaving sequence across short sessions, including after a reload.
-  const target = rotation[(mode === 'auto' ? p.total : i) % rotation.length]
-  let best: Card | undefined,
-    top = -Infinity
+  const target = mode === 'auto' ? autoSkill(p) : allowed[i % allowed.length]
   const now = Date.now()
-  const candidates = pool(inst, p)
+  const cards = pool(inst, p)
   // Keep a note chosen explicitly in the explorer eligible for a retry,
   // even when it falls outside the automatic beginner range.
   if (focus) {
     for (const attempt of history.slice(0, 2)) {
-      if (!attempt.solo && !candidates.some((c) => id(c) === id(attempt.card))) {
-        candidates.push(attempt.card)
-      }
+      if (!attempt.solo && !cards.some((c) => id(c) === id(attempt.card))) cards.push(attempt.card)
     }
   }
-  for (const card of candidates) {
-    if (!allowed.includes(card.skill)) continue
-    const key = id(card),
-      m = p.cards[key]
-    const last = history.findLastIndex((h) => id(h.card) === key)
-    const gap = last === -1 ? Infinity : i - last
-    const retry = gap >= 3 && last >= 0 && !history[last].solo
+  let candidates = cards
+    .filter((card) => allowed.includes(card.skill))
+    .map((card): Candidate => {
+      const key = id(card)
+      const m: Memory | undefined = p.cards[key]
+      const last = history.findLastIndex((h) => id(h.card) === key)
+      const gap = last === -1 ? Infinity : i - last
+      const retry = last >= 0 && gap >= 3 && !history[last].solo
+      return { card, m, kind: kindOf(m, dayNumber(now)), gap, retry }
+    })
+  if (mode === 'auto') candidates = autoCandidates(candidates, history)
+  const opening = new Set(skills.filter((skill) => curriculum(p, skill).stage === 0))
+  let best = candidates[0]
+  let top = -Infinity
+  for (const candidate of candidates) {
+    const { card, m, gap, retry } = candidate
     let score = priority(m, now) + Math.random() * 8
     if (card.skill === target) score += 28
     if (retry) score += 100
-    // Leave room for a different skill even after a string of misses.
-    if (mode === 'auto' && i >= 4 && i % 3 === 1 && card.skill === target) score += 220
     if (mode === 'link' && history.at(-1)?.card.skill === card.skill && !retry) score -= 145
     if (gap <= 2) score -= 300
-    else if (last >= 0 && !retry) score -= 80
+    else if (gap < Infinity && !retry) score -= 80
     if (history.at(-1)?.card.pos.midi === card.pos.midi) score -= 18
-    if (stage === 0 && !m && card.pos.fret === 0) score += 6
+    if (!m && card.pos.fret === 0 && opening.has(card.skill)) score += 6
     if (score > top) {
       top = score
-      best = card
+      best = candidate
     }
   }
-  return question(best!, chromatic, p)
+  const q = ask({ skill: best.card.skill, pos: best.card.pos })
+  return mode === 'auto' ? { ...q, kind: best.kind } : q
 }

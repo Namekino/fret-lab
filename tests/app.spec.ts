@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { nameOf } from '../src/music.ts'
-import { type Data, storageKey } from '../src/learning.ts'
+import { type Data, defaults, pool, record, storageKey } from '../src/learning.ts'
 
 async function data(page: Page): Promise<Data> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), storageKey)
@@ -123,14 +123,22 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   await shot(page, 'staff')
   await tap('わからない')
   await tap('結果を見る')
+  await expect(page.getByRole('heading', { name: 'おまかせの結果' })).toBeVisible()
+  const breakdown = page.getByRole('region', { name: '今回の自力正解率' })
+  await expect(breakdown.locator('.recall-row small')).toHaveText(['1/2', '0/1'])
+  await expect(breakdown.locator('.recall-row b')).toHaveText(['50%', '0%'])
   await shot(page, 'result')
   await page.locator('.cta').tap()
   await expect(page.locator('.daily')).toContainText('あと7問')
+  await expect(page.locator('.batch')).toHaveText('7問')
+  await expect(page.locator('.auto .tag')).toContainText('復習待ち 2問')
   await shot(page, 'home')
   await page.getByLabel('記録', { exact: true }).tap()
   await checkFretNumbers(page)
+  await expect(page.locator('.skill-summary .accent')).toHaveText(['復習待ち 1問', '復習待ち 1問'])
   await shot(page, 'stats')
   await tap('ベース')
+  await expect(page.locator('.review-panel .accent')).toHaveText('0問')
   await expect(page.getByText('累計回答 0問')).toBeVisible()
   await page.reload()
   await expect(page.locator('.switcher [aria-pressed=true]')).toHaveText('ベース')
@@ -143,6 +151,172 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   await page.reload()
   expect((await data(page)).bass.total).toEqual(1)
 })
+
+test('個別練習の誤答をおまかせで復習し、共通の目標と待ち件数を更新する', async ({ page }) => {
+  const tap = (text: string) => page.getByText(text, { exact: true }).first().tap()
+  await page.locator('.cta').tap()
+  await stopPractice(page)
+  await tap('指板トレーニング')
+  const position = await page.locator('.question p').innerText()
+  await tap('わからない')
+  await stopPractice(page)
+  await expect(page.locator('.auto .tag')).toContainText('復習待ち 1問')
+  await expect(page.locator('.batch')).toHaveText('9問')
+  await tap('おまかせトレーニング')
+  await expect(page.locator('.quiz header b')).toHaveText('1 / 9')
+  await expect(page.locator('.question p')).toHaveText(position)
+  await answerGuitar(page)
+  await stopPractice(page)
+  await expect(page.locator('.daily')).toContainText('あと8問')
+  await expect(page.locator('.auto .tag')).not.toContainText('復習待ち')
+  await page.getByLabel('記録', { exact: true }).tap()
+  await expect(page.locator('.review-panel .accent')).toHaveText('0問')
+})
+
+test('復習待ち全件と今回の復習上限を区別する', async ({ page }) => {
+  const saved = defaults()
+  saved.settings.started = true
+  saved.settings.light = true
+  saved.guitar.range = 12
+  const cards = pool('guitar', saved.guitar)
+    .filter((c) => c.skill === 'fret')
+    .slice(0, 12)
+  for (const card of cards) {
+    saved.guitar = record(saved.guitar, card, false, false, 1000, 0, 10).next
+  }
+  await page.addInitScript(
+    ([key, json]) => localStorage.setItem(key, json),
+    [storageKey, JSON.stringify(saved)],
+  )
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.reload()
+  await expect(page.locator('.auto .tag')).toContainText('復習待ち 12問')
+  await expect(page.locator('.batch')).toHaveText('10問')
+  await shot(page, 'review-menu')
+  await page.getByLabel('記録', { exact: true }).tap()
+  await expect(page.locator('.review-panel .accent')).toHaveText('12問')
+  await expect(page.locator('.review-panel summary')).toContainText('10問')
+  await expect(page.locator('.skill-summary .accent')).toHaveText('復習待ち 12問')
+  await shot(page, 'review-stats')
+  await page.locator('.review-panel summary').tap()
+  await expect(page.locator('.review-list .row')).toHaveCount(10)
+})
+
+/** Set the data before the app starts, as its first save would overwrite a later change. */
+async function seed(page: Page, saved: Data) {
+  await page.addInitScript(
+    ([key, json]) => localStorage.setItem(key, json),
+    [storageKey, JSON.stringify(saved)],
+  )
+  await page.reload()
+}
+test('モード別の成績を区別し、今日の復習・再読み込み・楽器の切り替えに反映する', async ({
+  page,
+}) => {
+  const tap = (text: string) => page.getByText(text, { exact: true }).first().tap()
+  const openStats = () => page.getByLabel('記録', { exact: true }).tap()
+  const rows = page.locator('.mode-scores tbody tr')
+  const reviewed = page.getByText('今日、自力で復習を終えた問題')
+  await tap('3問の練習を始める')
+  // Leaving without an answer is not measured.
+  await stopPractice(page)
+  await openStats()
+  await expect(page.locator('.mode-scores')).toHaveCount(0)
+  await expect(reviewed).toHaveCount(0)
+  await page.getByLabel('戻る').tap()
+
+  await tap('おまかせトレーニング')
+  await tap('わからない')
+  await tap('次の問題')
+  await tap('ヒント')
+  await answerGuitar(page)
+  await stopPractice(page)
+  await openStats()
+  await expect(rows).toHaveText(['おまかせ2問50%0%', '個別練習0問——', '復習0問——'])
+  await expect(reviewed).toHaveText('今日、自力で復習を終えた問題 0問')
+
+  await tap('苦手な問題を復習する')
+  await expect(page.locator('.quiz header b')).toHaveText('1 / 2')
+  await answerGuitar(page)
+  await tap('次の問題')
+  await tap('わからない')
+  await tap('結果を見る')
+  await expect(page.getByRole('heading', { name: '復習の結果' })).toBeVisible()
+  await tap('練習メニューへ戻る')
+  await tap('指板トレーニング')
+  await answerGuitar(page)
+  await stopPractice(page)
+  const expected = ['おまかせ2問50%0%', '個別練習1問100%100%', '復習2問50%50%']
+  await openStats()
+  await expect(rows).toHaveText(expected)
+  await expect(reviewed).toHaveText('今日、自力で復習を終えた問題 2問')
+  await expect(page.locator('.review-panel .accent')).toHaveText('0問')
+  await shot(page, 'mode-stats')
+
+  await page.reload()
+  await openStats()
+  await expect(rows).toHaveText(expected)
+  await expect(reviewed).toHaveText('今日、自力で復習を終えた問題 2問')
+  expect((await data(page)).guitar.byMode).toEqual({
+    auto: { total: 2, hits: 1, solo: 0 },
+    individual: { total: 1, hits: 1, solo: 1 },
+    review: { total: 2, hits: 1, solo: 1 },
+  })
+  await tap('ベース')
+  await expect(page.locator('.mode-scores')).toHaveCount(0)
+  await expect(reviewed).toHaveCount(0)
+})
+test('翌日になると、今日の復習完了数は0に戻る', async ({ page }) => {
+  const saved = defaults()
+  saved.settings.started = true
+  const noon = new Date(2026, 4, 1, 12).getTime()
+  const [card] = pool('guitar', saved.guitar)
+  for (const hit of [false, true])
+    saved.guitar = record(saved.guitar, card, hit, false, 900, 1, 10, noon, 'auto').next
+  const reviewed = page.getByText('今日、自力で復習を終えた問題')
+  await page.clock.setFixedTime(noon)
+  await seed(page, saved)
+  await page.getByLabel('記録', { exact: true }).tap()
+  await expect(reviewed).toHaveText('今日、自力で復習を終えた問題 1問')
+  await page.clock.setFixedTime(noon + 86400000)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(reviewed).toHaveText('今日、自力で復習を終えた問題 0問')
+})
+test('4分野の異なる範囲をメニュー・設定・記録に表示する', async ({ page }) => {
+  const saved = defaults()
+  saved.settings.started = true
+  saved.guitar.accidentals = 'auto'
+  const all = pool('guitar', { ...saved.guitar, range: 12 })
+  for (const [skill, count] of [
+    ['fret', 14],
+    ['read', 7],
+    ['toBoard', 3],
+  ] as const)
+    for (const card of all.filter((c) => c.skill === skill).slice(0, count))
+      for (let i = 0; i < 3; i++)
+        saved.guitar = record(saved.guitar, card, true, false, 900, 1, 10).next
+  await seed(page, saved)
+  await expect(page.locator('.range')).toContainText('分野別（自動）')
+  await expect(page.locator('.range')).toContainText('♯・♭ 分野別（自動）')
+  await page.getByLabel('記録', { exact: true }).tap()
+  const ranges = page.locator('.skill-summary > .row:first-child small')
+  await expect(ranges).toHaveText(['0〜12F・♯♭あり', '0〜8F・♯♭あり', '0〜5F', '0〜3F'])
+  // Seeded answers have no source, like those from older versions.
+  await expect(page.locator('.mode-scores')).toHaveCount(0)
+  await shot(page, 'skill-ranges')
+  await page.getByLabel('設定').tap()
+  const range = page.getByLabel('出題範囲')
+  await expect(range.locator('option').first()).toHaveText('自動（分野別）')
+  await expect(page.getByLabel('♯・♭の音').locator('option').nth(1)).toHaveText(
+    '自動（今は分野別）',
+  )
+  await range.selectOption('5')
+  await page.getByLabel('戻る').tap()
+  await expect(ranges).toHaveText(['0〜5F・♯♭あり', '0〜5F・♯♭あり', '0〜5F', '0〜5F'])
+  await page.getByText('ベース', { exact: true }).tap()
+  await expect(ranges).toHaveText(['0〜3F', '0〜3F', '0〜3F', '0〜3F'])
+})
+
 async function freezeQuizClock(page: Page) {
   const now = Date.now()
   await page.clock.install({ time: new Date(now) })
@@ -474,6 +648,8 @@ test('10問の連続正解・実績・デイリー達成', async ({ page }) => {
     await page.locator('.response .cta').tap()
   }
   await expect(page.locator('.score b')).toHaveText('100%')
+  await expect(page.getByRole('heading', { name: '個別練習の結果' })).toBeVisible()
+  await expect(page.locator('#breakdown-title')).toHaveCount(0)
   const p = (await data(page)).guitar
   expect(p.best).toBe(10)
   expect(p.xp).toBe(100)

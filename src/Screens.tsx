@@ -4,6 +4,7 @@ import { Backup, Clear, Strings } from './Preferences'
 import { Board, PitchPair, Staff } from './Instruments'
 import { Bar, Metrics } from './Shared'
 import { Art } from './Art'
+import { progressView, type ProgressView } from './ProgressView'
 import {
   board,
   id,
@@ -22,7 +23,6 @@ import {
   type Card,
 } from './music.ts'
 import {
-  curriculum,
   badgeNames,
   dayNumber,
   level,
@@ -44,24 +44,36 @@ import {
 
 type Props = { p: Profile; s: Settings }
 const menu = [
-  ['auto', '進み具合に合わせて各分野から出題'],
-  ['fret', '指板で示した位置の音名を答える'],
-  ['read', '五線譜の音符を見て音名を答える'],
-  ['link', '音符と指板の位置を交互に答える'],
-  ['explore', '各弦の音名とオクターブの関係を調べる'],
+  ['fret', '位置から', '音名を答える'],
+  ['read', '音符から', '音名を答える'],
+  ['link', '音符と位置を', '交互に答える'],
+  ['explore', '音の並びを', '自由に調べる'],
 ] as const
+
+function rangeText(ranges: ProgressView['ranges']) {
+  const sameMax = skills.every((skill) => ranges[skill].max === ranges.fret.max)
+  const sameNotes = skills.every((skill) => ranges[skill].chromatic === ranges.fret.chromatic)
+  return {
+    frets: sameMax ? '0〜' + ranges.fret.max + 'F' : '分野別',
+    notes: sameNotes ? (ranges.fret.chromatic ? 'あり' : 'なし') : '分野別',
+  }
+}
+
 export function Practice({
   p,
   s,
+  autoCount,
   start,
   settings,
 }: Props & {
+  autoCount: number
   start: (mode: Mode | 'explore') => void
   settings: () => void
 }) {
   const count = p.days[dayNumber()]?.total ?? 0
   const achieved = count >= s.goal
-  const due = reviews(s.instrument, p).length > 0
+  const due = reviews(s.instrument, p).length
+  const range = rangeText(progressView(p).ranges)
   return (
     <>
       <section className={achieved ? 'daily complete' : 'daily'}>
@@ -77,28 +89,44 @@ export function Practice({
           <span className="accent">{achieved ? '目標達成' : 'あと' + (s.goal - count) + '問'}</span>
         </div>
       </section>
-      <div className="menu">
-        {menu.map(([mode, tag]) => (
-          <button
-            key={mode}
-            className={mode === 'auto' ? 'mode auto' : 'mode'}
-            onClick={() => start(mode)}
-          >
+      <button className="mode auto" onClick={() => start('auto')}>
+        <Art mode="auto" />
+        <span className="mode-text">
+          <span className="row">
+            <b>{modes.auto}</b>
+            <span className="batch">
+              {autoCount}問 <ChevronRight size={16} />
+            </span>
+          </span>
+          <span className="tag">
+            {due ? '復習待ち ' + due + '問・苦手な問題を優先' : '指板と読譜を組み合わせて出題'}
+          </span>
+        </span>
+      </button>
+      <section className="menu" aria-labelledby="individual-title">
+        <div className="row">
+          <h2 id="individual-title">個別練習と確認</h2>
+          <small>おまかせと履歴を共有</small>
+        </div>
+        {menu.map(([mode, subject, action]) => (
+          <button key={mode} className="mode" onClick={() => start(mode)}>
             <Art mode={mode} />
             <span className="mode-text">
               <b>{modes[mode]}</b>
               <span className="tag">
-                {mode === 'auto' && due ? '復習の時期が来た問題を優先して出題' : tag}
+                {subject}
+                <span>{action}</span>
               </span>
             </span>
           </button>
         ))}
-      </div>
+      </section>
       <button className="row range" onClick={settings}>
         <span>
-          出題範囲　0〜{curriculum(p).max}F {p.range ? '' : '（自動）'}
+          出題範囲　{range.frets}
+          {p.range ? '' : '（自動）'}
           <small>
-            ♯・♭ {curriculum(p).chromatic ? 'あり' : 'なし'}
+            ♯・♭ {range.notes}
             {p.accidentals === 'auto' && '（自動）'}
           </small>
           {!!p.activeStrings.length && <small>対象は{p.activeStrings.join('・')}弦</small>}
@@ -152,9 +180,51 @@ export function Explore({ p, s, start }: Props & { start: (pos: Position) => voi
     </>
   )
 }
+const modeNames = [
+  ['auto', 'おまかせ'],
+  ['individual', '個別練習'],
+  ['review', '復習'],
+] as const
+
+function ModeScores({ scores }: { scores: NonNullable<ProgressView['byMode']> }) {
+  return (
+    <section className="panel" aria-labelledby="mode-title">
+      <div className="row">
+        <b id="mode-title">モード別の成績</b>
+        <small>集計開始以降</small>
+      </div>
+      <table className="mode-scores">
+        <thead>
+          <tr>
+            <th>練習</th>
+            <th>回答数</th>
+            <th>正解率</th>
+            <th>自力正解率</th>
+          </tr>
+        </thead>
+        <tbody>
+          {modeNames.map(([key, label]) => {
+            const { total, hits, solo } = scores[key]
+            return (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{total}問</td>
+                <td>{rate(hits, total)}</td>
+                <td>{rate(solo, total)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
 export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void }) {
   const today = dayNumber()
   const due = reviewQueue(s.instrument, p)
+  const pending = reviews(s.instrument, p, today)
+  const { ranges, byMode, reviewedToday } = progressView(p)
   const all = board(s.instrument, p.strings, p.tuning)
   const recall = recallStats(p)
   const recallRows: [string, Recall][] = [
@@ -240,6 +310,39 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
           </div>
         ))}
       </section>
+      {byMode && <ModeScores scores={byMode} />}
+      <section className="panel review-panel" aria-labelledby="review-title">
+        <div className="row">
+          <b id="review-title">復習待ち</b>
+          <span className="accent">{pending.length}問</span>
+        </div>
+        {reviewedToday !== undefined && (
+          <small>今日、自力で復習を終えた問題 {reviewedToday}問</small>
+        )}
+        {due.length ? (
+          <>
+            <details>
+              <summary>
+                今回の復習（苦手を含む{due.length}問）
+                <ChevronRight size={15} />
+              </summary>
+              <div className="review-list">
+                {due.map((c) => (
+                  <div key={id(c)} className="row muted">
+                    <span>{labels[c.skill]}</span>
+                    <b>{positionPrompt(c.skill) ? location(c.pos) : '実音 ' + pitch(c.pos.midi)}</b>
+                  </div>
+                ))}
+              </div>
+            </details>
+            <button className="secondary review-start" onClick={() => start(due)}>
+              苦手な問題を復習する
+            </button>
+          </>
+        ) : (
+          <p className="muted">現在の範囲に復習する問題はありません。</p>
+        )}
+      </section>
       <div className="panel">
         <div className="row">
           <b>指板の習熟マップ</b>
@@ -258,55 +361,37 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
           ))}
         </div>
       </div>
-      <div className="panel">
-        <b>分野別の習熟度</b>
+      <section className="panel" aria-labelledby="skills-title">
+        <div className="row">
+          <b id="skills-title">分野別の習熟度</b>
+          <small>全モード合計</small>
+        </div>
         {skills.map((skill) => {
+          const range = ranges[skill]
+          const waiting = pending.filter((card) => card.skill === skill).length
           const mem = records.filter(([key]) => key.startsWith(skill + '/')).map(([, v]) => v)
           const mastered = mem.filter((m) => rank(m) >= 3).length
           const hits = mem.reduce((sum, m) => sum + m.hits, 0),
             total = mem.reduce((sum, m) => sum + m.attempts, 0)
           return (
-            <div key={skill}>
+            <div className="skill-summary" key={skill}>
               <div className="row">
-                <span>{labels[skill]}</span>
+                <b>{labels[skill]}</b>
+                <small>
+                  0〜{range.max}F{range.chromatic ? '・♯♭あり' : ''}
+                </small>
+              </div>
+              <div className="row">
                 <small>
                   正解率 {rate(hits, total)} ・ 習得 {mastered}/{mem.length}
                 </small>
+                {waiting > 0 && <small className="accent">復習待ち {waiting}問</small>}
               </div>
               <Bar value={mastered / (mem.length || 1)} />
             </div>
           )
         })}
-      </div>
-      <div className="panel review-panel">
-        <div className="row">
-          <b>今回の復習</b>
-          <span className="muted">{due.length}問</span>
-        </div>
-        {!!due.length && (
-          <details>
-            <summary>
-              対象の問題を見る
-              <ChevronRight size={15} />
-            </summary>
-            <div className="review-list">
-              {due.map((c) => (
-                <div key={id(c)} className="row muted">
-                  <span>{labels[c.skill]}</span>
-                  <b>{positionPrompt(c.skill) ? location(c.pos) : '実音 ' + pitch(c.pos.midi)}</b>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-        {due.length ? (
-          <button className="secondary review-start" onClick={() => start(due)}>
-            苦手な問題を復習する
-          </button>
-        ) : (
-          <p className="muted">現在の範囲に復習する問題はありません。</p>
-        )}
-      </div>
+      </section>
       <div className="panel">
         <div className="row">
           <b>実績</b>
@@ -452,7 +537,9 @@ export function Config({ p, s, back, edit, update, data, restore, clear }: Confi
           <label>
             出題範囲
             <select value={p.range} onChange={(e) => update({ range: +e.target.value })}>
-              <option value={0}>自動（0〜{curriculum({ ...p, range: 0 }).max}F）</option>
+              <option value={0}>
+                自動（{rangeText(progressView({ ...p, range: 0 }).ranges).frets}）
+              </option>
               {[3, 5, 8, 12].map((f) => (
                 <option key={f} value={f}>
                   0〜{f}F
@@ -468,7 +555,7 @@ export function Config({ p, s, back, edit, update, data, restore, clear }: Confi
             >
               <option value="off">なし</option>
               <option value="auto">
-                自動（今は{curriculum({ ...p, accidentals: 'auto' }).chromatic ? 'あり' : 'なし'}）
+                自動（今は{rangeText(progressView({ ...p, accidentals: 'auto' }).ranges).notes}）
               </option>
               <option value="on">あり</option>
             </select>
