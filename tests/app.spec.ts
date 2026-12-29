@@ -19,7 +19,7 @@ async function stopPractice(page: Page) {
 }
 async function shot(page: Page, name: string) {
   await page.waitForTimeout(380)
-  const violations = await page.locator('main, main *, nav, nav *').evaluateAll((elements) =>
+  const violations = await page.locator('main, main *').evaluateAll((elements) =>
     elements.flatMap((el) => {
       if (!(el instanceof HTMLElement) || !el.getClientRects().length) return []
       const css = getComputedStyle(el)
@@ -46,7 +46,7 @@ async function shot(page: Page, name: string) {
       ]
       if (
         space.some((n) => n.endsWith('px') && parseFloat(n) % 4 !== 0) &&
-        !el.matches('dialog, .intro, main, nav')
+        !el.matches('dialog, .intro, main')
       )
         return [el.tagName + '.' + el.className + ' ' + space.join(' ')]
       return []
@@ -107,7 +107,6 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   const tap = (s: string) => page.getByText(s, { exact: true }).first().tap()
   await shot(page, 'welcome')
   await tap('3問の練習を始める')
-  await expect(page.locator('nav')).toHaveCount(0)
   await checkBoard(page, 6)
   await shot(page, 'quiz')
   await answerGuitar(page)
@@ -126,8 +125,9 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   await tap('結果を見る')
   await shot(page, 'result')
   await page.locator('.cta').tap()
+  await expect(page.locator('.daily')).toContainText('あと7問')
   await shot(page, 'home')
-  await tap('記録')
+  await page.getByLabel('記録', { exact: true }).tap()
   await checkFretNumbers(page)
   await shot(page, 'stats')
   await tap('ベース')
@@ -136,7 +136,6 @@ test('体験・ヒント・記録・楽器別保存', async ({ page }) => {
   await expect(page.locator('.switcher [aria-pressed=true]')).toHaveText('ベース')
   const stored = await data(page)
   expect([stored.guitar.xp, stored.guitar.total, stored.bass.total]).toEqual([16, 3, 0])
-  await tap('練習メニュー')
   await tap('読譜トレーニング')
   await expect(page.getByText('ヘ音記号')).toBeVisible()
   await shot(page, 'bass')
@@ -163,7 +162,7 @@ test('中止の取り消しと途中終了で回答済みの記録だけを残�
   await page.reload()
   const { guitar } = await data(page)
   expect([guitar.total, guitar.xp]).toEqual([1, 3])
-  await tap('記録')
+  await page.getByLabel('記録', { exact: true }).tap()
   await tap('回答時間')
   await expect(page.locator('.chart b').last()).toHaveText(/\d+\.\d/)
   await tap('苦手な問題を復習する')
@@ -171,7 +170,7 @@ test('中止の取り消しと途中終了で回答済みの記録だけを残�
   await answerGuitar(page)
   await tap('結果を見る')
   await expect(page.getByText('1問中1問を自力で正解')).toBeVisible()
-  await tap('練習メニュー')
+  await tap('練習メニューへ戻る')
   await expect(page.locator('.mode')).toHaveCount(5)
 })
 test('G3とオクターブ違い・双方向・拡大', async ({ page }) => {
@@ -222,6 +221,7 @@ test('小さい画面・多弦・ライト・ミュート', async ({ page }) => 
   await tap('わからない')
   expect(await page.locator('body').getAttribute('data-sound')).toBeNull()
   await stopPractice(page)
+  await shot(page, 'cards-small')
   await tap('指板を確認')
   await page.getByLabel('8弦・開放弦').tap()
   await shot(page, 'ledger')
@@ -270,10 +270,9 @@ test('10問の連続正解・実績・デイリー達成', async ({ page }) => {
   expect(p.xp).toBe(100)
   expect(p.badges).toContain('デイリー達成')
   await shot(page, 'best')
-  await page.getByText('ホームへ戻る', { exact: true }).tap()
+  await page.getByText('練習メニューへ戻る', { exact: true }).tap()
   await expect(page.locator('.complete')).toBeVisible()
   await shot(page, 'complete')
-  await page.getByText('練習メニュー', { exact: true }).tap()
   await page.getByText('指板トレーニング', { exact: true }).tap()
   for (let i = 1; i <= 10; i++) {
     await answerGuitar(page)

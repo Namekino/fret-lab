@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { ArrowLeft, ChevronRight, Check, Minus } from 'lucide-react'
 import { Backup, Strings } from './Preferences'
 import { Board, PitchPair, Staff } from './Instruments'
-import { Bar, Metrics, Start } from './Shared'
+import { Bar, Metrics } from './Shared'
+import { Art } from './Art'
 import {
   board,
   id,
@@ -37,50 +38,6 @@ import {
 } from './learning.ts'
 
 type Props = { p: Profile; s: Settings }
-export function Home({ p, s, start }: { start: () => void } & Props) {
-  const today = p.days[dayNumber()],
-    count = today?.total ?? 0
-  const achieved = count >= s.goal
-  const mastered = board(s.instrument, p.strings, p.tuning).filter(
-    (pos) => rank(p.cards[id({ skill: 'fret', pos })]) >= 3,
-  ).length
-  return (
-    <>
-      <section className={achieved ? 'daily complete' : 'daily'}>
-        <div className="row">
-          <h1>今日の練習</h1>
-          <span className="muted">{streak(p)}日連続</span>
-        </div>
-        <div className="row progress">
-          <span>
-            {count} <small>/ {s.goal}問</small>
-          </span>
-          <span className="accent">{achieved ? '目標達成' : 'あと' + (s.goal - count) + '問'}</span>
-        </div>
-        <Bar value={count / s.goal} />
-        <Start text={achieved ? 'さらに10問練習する' : '練習を始める'} go={start} />
-        {reviews(s.instrument, p).length > 0 && (
-          <p className="caption">復習の時期が来た問題を優先します。</p>
-        )}
-      </section>
-      <Metrics
-        items={[
-          ['今日の正解率', rate(today?.hits ?? 0, count), '', 'accent'],
-          ['習得済み', mastered, '箇所'],
-          ['最高連続正解', p.best, '問'],
-        ]}
-      />
-      <section className="panel level">
-        <div className="row">
-          <h2>レベル {level(p.xp)}</h2>
-          <span>{p.xp} XP</span>
-        </div>
-        <Bar value={(p.xp % 200) / 200} />
-        <p className="muted">次のレベルまであと{200 - (p.xp % 200)} XP</p>
-      </section>
-    </>
-  )
-}
 const menu = [
   ['auto', '進み具合に合わせて各分野から出題'],
   ['fret', '指板で示した位置の音名を答える'],
@@ -90,15 +47,31 @@ const menu = [
 ] as const
 export function Practice({
   p,
+  s,
   start,
   settings,
-}: {
-  p: Profile
+}: Props & {
   start: (mode: Mode | 'explore') => void
   settings: () => void
 }) {
+  const count = p.days[dayNumber()]?.total ?? 0
+  const achieved = count >= s.goal
+  const due = reviews(s.instrument, p).length > 0
   return (
     <>
+      <section className={achieved ? 'daily complete' : 'daily'}>
+        <div className="row">
+          <h1>今日の練習</h1>
+          <span>
+            {count} / {s.goal}問
+          </span>
+        </div>
+        <Bar value={count / s.goal} />
+        <div className="row muted">
+          <span>{streak(p)}日連続</span>
+          <span className="accent">{achieved ? '目標達成' : 'あと' + (s.goal - count) + '問'}</span>
+        </div>
+      </section>
       <div className="menu">
         {menu.map(([mode, tag]) => (
           <button
@@ -106,11 +79,13 @@ export function Practice({
             className={mode === 'auto' ? 'mode auto' : 'mode'}
             onClick={() => start(mode)}
           >
-            <span>
+            <Art mode={mode} />
+            <span className="mode-text">
               <b>{modes[mode]}</b>
-              <span className="tag">{tag}</span>
+              <span className="tag">
+                {mode === 'auto' && due ? '復習の時期が来た問題を優先して出題' : tag}
+              </span>
             </span>
-            <ChevronRight size={20} />
           </button>
         ))}
       </div>
@@ -185,6 +160,14 @@ export function Stats({ s, p, start }: Props & { start: (cards: Card[]) => void 
           ['継続', streak(p, today), '日'],
         ]}
       />
+      <div className="panel level">
+        <div className="row">
+          <h2>レベル {level(p.xp)}</h2>
+          <span>{p.xp} XP</span>
+        </div>
+        <Bar value={(p.xp % 200) / 200} />
+        <p className="muted">次のレベルまであと{200 - (p.xp % 200)} XP</p>
+      </div>
       <div className="panel">
         <div className="chart-tabs">
           <button aria-pressed={!speed} onClick={() => setSpeed(false)}>

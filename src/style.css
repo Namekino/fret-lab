@@ -145,9 +145,6 @@ main > * {
   min-width: 0;
   flex-shrink: 0;
 }
-main.with-nav {
-  padding-bottom: calc(104px + env(safe-area-inset-bottom));
-}
 header,
 .row,
 .wordmark,
@@ -218,32 +215,6 @@ header .circle:last-child:not(:only-child) {
   #root > div:not(.reduced) .bar i {
     transition: width 0.18s ease-out;
   }
-}
-nav {
-  position: fixed;
-  inset: auto 0 0;
-  width: min(100%, var(--width));
-  margin: auto;
-  padding: 4px 0 calc(4px + env(safe-area-inset-bottom));
-  background: var(--bg);
-  border-top: 1px solid var(--line);
-  display: flex;
-  z-index: 6;
-}
-nav button {
-  flex: 1;
-  min-height: 60px;
-  color: var(--muted);
-  font-size: 13px;
-  gap: 4px;
-  flex-direction: column;
-}
-nav svg {
-  width: 20px;
-  height: 20px;
-}
-nav [aria-current='page'] {
-  color: var(--accent);
 }
 .switcher {
   display: flex;
@@ -318,30 +289,14 @@ nav [aria-current='page'] {
   margin-top: 12px;
 }
 
-/* ホーム */
+/* 練習メニュー */
 .daily {
-  padding-block: 8px;
+  display: grid;
+  gap: 8px;
 }
-.daily .progress {
-  margin-top: 24px;
-  align-items: baseline;
-}
-.progress > span:first-child {
-  font-size: 24px;
-  font-weight: 500;
-}
-.progress small {
-  font-size: 15px;
-  font-weight: 400;
-}
-.daily .bar {
-  margin-top: 8px;
-}
-.daily .cta {
-  margin-top: 28px;
-}
-.daily .caption {
-  margin-top: 12px;
+.daily h1 {
+  font-size: 17px;
+  line-height: 24px;
 }
 .metrics {
   display: grid;
@@ -390,31 +345,89 @@ main > .panel {
 .level .muted {
   margin-top: -4px;
 }
-main > .menu {
-  margin-top: -12px;
+.menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 .mode {
-  width: 100%;
-  gap: 16px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: start;
+  gap: 0;
+  overflow: hidden;
   text-align: left;
-  padding: 20px 0;
-  justify-content: space-between;
-  font-size: 16px;
-  font-weight: 400;
+  background: var(--surface);
+  border-radius: 12px;
 }
-.mode + .mode {
-  border-top: 1px solid var(--line);
+.mode.auto {
+  grid-column: 1 / -1;
+}
+.mode-text {
+  padding: 12px;
+}
+.mode b {
+  display: block;
+  font-size: 15px;
+  line-height: 24px;
+}
+.mode.auto b {
+  font-size: 17px;
+  color: var(--accent);
 }
 .tag {
   display: block;
   margin-top: 4px;
-  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
 }
-.mode svg {
-  color: var(--muted);
+.art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
 }
-.mode.auto b {
-  color: var(--accent);
+.auto .art {
+  aspect-ratio: 3 / 1;
+}
+.art path {
+  fill: none;
+}
+.art-neck {
+  fill: var(--neck);
+}
+.art-line {
+  stroke: var(--wire);
+  opacity: 0.6;
+}
+.art-fret {
+  stroke: var(--fret);
+  stroke-width: 2;
+}
+.art-arrow {
+  stroke: var(--text);
+  stroke-width: 1.6;
+}
+.art-note {
+  fill: var(--text);
+  stroke: var(--text);
+}
+.art-on {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.art-note path,
+.art-on path {
+  stroke-width: 2;
+}
+.art text {
+  stroke: none;
+  font-size: 13px;
+  font-weight: 500;
+  fill: var(--on-accent);
+}
+.art .art-note text {
+  fill: var(--bg);
 }
 .range {
   font-size: 14px;
@@ -662,9 +675,6 @@ section > h2 + .panel {
     gap: 12px;
     font-size: 13px;
   }
-  .tag {
-    font-size: 13px;
-  }
   .intro {
     padding-block: 12px;
   }
@@ -677,7 +687,7 @@ section > h2 + .panel {
   .settings select {
     font-size: 14px;
   }
-  .mode {
-    padding-block: 16px;
+  .mode:not(.auto) b {
+    font-size: 14px;
   }
 }

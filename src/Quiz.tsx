@@ -50,7 +50,6 @@ type Props = {
   s: Settings
   save: (next: Profile) => void
   exit: () => void
-  practice: () => void
 }
 const titles = {
   fret: 'この位置の音名は？',
@@ -58,7 +57,7 @@ const titles = {
   toBoard: '音符と同じ高さの音はどこですか？',
   toStaff: 'この位置の音符は？',
 }
-export function Quiz({ session, p, s, save, exit, practice }: Props) {
+export function Quiz({ session, p, s, save, exit }: Props) {
   const { mode, count, focus, review } = session,
     inst = s.instrument
   const [history, setHistory] = useState<Answer[]>([])
@@ -142,7 +141,7 @@ export function Quiz({ session, p, s, save, exit, practice }: Props) {
     return (
       <>
         <header>
-          <button aria-label="ホームへ戻る" className="circle" onClick={exit}>
+          <button aria-label="閉じる" className="circle" onClick={exit}>
             <X />
           </button>
           {history.some((h) => h.personal) && <span className="accent">連続正解の記録を更新</span>}
@@ -192,10 +191,7 @@ export function Quiz({ session, p, s, save, exit, practice }: Props) {
           </p>
         </div>
         <button className="cta" onClick={exit}>
-          ホームへ戻る
-        </button>
-        <button className="secondary" onClick={practice}>
-          練習メニュー
+          練習メニューへ戻る
         </button>
       </>
     )
@@ -257,7 +253,7 @@ export function Quiz({ session, p, s, save, exit, practice }: Props) {
         <button className="cta" onClick={() => stopDialog.current?.close()}>
           練習を続ける
         </button>
-        <button className="secondary" onClick={practice}>
+        <button className="secondary" onClick={exit}>
           中止して練習メニューへ
         </button>
       </dialog>

@@ -1,25 +1,19 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Check, ChartColumn, House, Settings as Gear, Target } from 'lucide-react'
-import { load, storageKey, level, dayNumber, type Profile, type Settings } from './learning.ts'
+import { ArrowLeft, Check, ChartColumn, Settings as Gear } from 'lucide-react'
+import { load, storageKey, dayNumber, type Profile, type Settings } from './learning.ts'
 import { instruments, type Instrument } from './music.ts'
 import { Quiz, type Session } from './Quiz'
 import { Start, Switcher } from './Shared'
-import { Config, Explore, Home, Practice, Stats } from './Screens'
+import { Config, Explore, Practice, Stats } from './Screens'
 import { unlock } from './audio'
 import './style.css'
 import './polish.css'
 
-const pages = { home: 'ホーム', practice: '練習メニュー', stats: '学習記録', explore: '指板を確認' }
-const nav = [
-  ['home', House],
-  ['practice', Target],
-  ['stats', ChartColumn],
-] as const
-
+const pages = { practice: '練習メニュー', stats: '学習記録', explore: '指板を確認' }
 function App() {
   const [data, setData] = useState(load)
-  const [page, setPage] = useState<keyof typeof pages>('home')
+  const [page, setPage] = useState<keyof typeof pages>('practice')
   const [config, setConfig] = useState(false)
   const [session, setSession] = useState<Session>()
   const [storageError, setStorageError] = useState(false)
@@ -62,8 +56,8 @@ function App() {
     edit({ started: true })
     setSession(session)
   }
-  const finish = (destination: 'home' | 'practice') => {
-    setPage(destination)
+  const finish = () => {
+    setPage('practice')
     setSession(undefined)
   }
   const gear = (
@@ -78,10 +72,9 @@ function App() {
     </div>
   )
   const remaining = s.goal - (p.days[dayNumber()]?.total ?? 0)
-  const showNav = !config && !session && !welcome && page !== 'explore'
   return (
     <div className={inst + (s.reduced ? ' reduced' : '')}>
-      <main className={showNav ? 'with-nav' : ''}>
+      <main>
         {storageError && <p role="alert">このブラウザでは学習記録を保存できません。</p>}
         {config ? (
           <Config
@@ -95,18 +88,11 @@ function App() {
               localStorage.setItem(storageKey, JSON.stringify(restored))
               setStorageError(false)
               setData(restored)
-              setPage('home')
+              setPage('practice')
             }}
           />
         ) : session ? (
-          <Quiz
-            session={session}
-            p={p}
-            s={s}
-            save={update}
-            exit={() => finish('home')}
-            practice={() => finish('practice')}
-          />
+          <Quiz session={session} p={p} s={s} save={update} exit={finish} />
         ) : welcome ? (
           <>
             <header>
@@ -151,31 +137,29 @@ function App() {
         ) : (
           <>
             <header>
-              {page === 'explore' && (
+              {page !== 'practice' && (
                 <button className="circle" aria-label="戻る" onClick={() => setPage('practice')}>
                   <ArrowLeft />
                 </button>
               )}
-              {page === 'home' ? brand : <h1>{pages[page]}</h1>}
-              {page === 'stats' && <span className="muted">Lv. {level(p.xp)}</span>}
+              {page === 'practice' ? brand : <h1>{pages[page]}</h1>}
+              {page === 'practice' && (
+                <button className="circle" aria-label="記録" onClick={() => setPage('stats')}>
+                  <ChartColumn />
+                </button>
+              )}
               {gear}
             </header>
             <Switcher inst={inst} change={(instrument) => edit({ instrument })} />
-            {page === 'home' && (
-              <Home
-                p={p}
-                s={s}
-                start={() =>
-                  start({ mode: 'auto', count: remaining > 0 ? Math.min(10, remaining) : 10 })
-                }
-              />
-            )}
             {page === 'practice' && (
               <Practice
                 p={p}
-                start={(mode) =>
-                  mode === 'explore' ? setPage('explore') : start({ mode, count: 10 })
-                }
+                s={s}
+                start={(mode) => {
+                  if (mode === 'explore') return setPage('explore')
+                  const goal = mode === 'auto' && remaining > 0
+                  start({ mode, count: goal ? Math.min(10, remaining) : 10 })
+                }}
                 settings={() => setConfig(true)}
               />
             )}
@@ -197,20 +181,6 @@ function App() {
           </>
         )}
       </main>
-      {showNav && (
-        <nav>
-          {nav.map(([key, Icon]) => (
-            <button
-              key={key}
-              aria-current={key === page ? 'page' : undefined}
-              onClick={() => setPage(key)}
-            >
-              <Icon />
-              {key === 'stats' ? '記録' : pages[key]}
-            </button>
-          ))}
-        </nav>
-      )}
     </div>
   )
 }
